@@ -190,6 +190,9 @@ func (t *Transport) newUserClientConn(c net.Conn) (*ClientConn, error) {
 	// a connection from a net.Conn. (This might be useful to add in the future?)
 	// We're going to craftily sneak one in via the context key, with the
 	// scheme of "http/2" telling NewClientConn to look for it.
+	// Hiddify: roundTripOpt calls init, but chromeRoundTripper reaches
+	// NewClientConn directly, so t1 may still be nil here.
+	t.init()
 	ctx := context.WithValue(context.Background(), netConnContextKey{}, c)
 
 	nhcc, err := t.t1.NewClientConn(ctx, "http/2", "")
