@@ -4,7 +4,9 @@ import (
 	"compress/flate"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -96,15 +98,55 @@ func (p Profile) WebSocketDialer(options TLSOptions) *websocket.Dialer {
 
 var chromePostQuantumSignatureAlgorithms = []utls.SignatureScheme{0x0904, 0x0905, 0x0906}
 
+func isGREASE(value uint16) bool {
+	return value&0x0f0f == 0x0a0a && value>>8 == value&0xff
+}
+
+func randomIndex(bound int) int {
+	index, err := rand.Int(rand.Reader, big.NewInt(int64(bound)))
+	if err != nil {
+		panic("crypto/rand: " + err.Error())
+	}
+
+	return int(index.Int64())
+}
+
+func permuteChromeExtensions(extensions []utls.TLSExtension) []utls.TLSExtension {
+	var movable []int
+	for index, extension := range extensions {
+		switch extension.(type) {
+		case *utls.UtlsGREASEExtension, *utls.UtlsPaddingExtension, utls.PreSharedKeyExtension:
+			continue
+		}
+		movable = append(movable, index)
+	}
+	permuted := slices.Clone(extensions)
+	for last := len(movable) - 1; last > 0; last-- {
+		other := randomIndex(last + 1)
+		permuted[movable[last]], permuted[movable[other]] = permuted[movable[other]], permuted[movable[last]]
+	}
+
+	return permuted
+}
+
+func boringSSLGREASEValue() uint16 {
+	var seed [1]byte
+	rand.Read(seed[:])
+	value := uint16(seed[0]&0xf0 | 0x0a)
+
+	return value<<8 | value
+}
+
 func applyChromeSignatureAlgorithms(spec *utls.ClientHelloSpec) {
 	for _, extension := range spec.Extensions {
 		signatureAlgorithms, ok := extension.(*utls.SignatureAlgorithmsExtension)
 		if !ok {
 			continue
 		}
-		merged := append([]utls.SignatureScheme{}, chromePostQuantumSignatureAlgorithms...)
+		merged := []utls.SignatureScheme{utls.SignatureScheme(boringSSLGREASEValue())}
+		merged = append(merged, chromePostQuantumSignatureAlgorithms...)
 		for _, algorithm := range signatureAlgorithms.SupportedSignatureAlgorithms {
-			if !slices.Contains(chromePostQuantumSignatureAlgorithms, algorithm) {
+			if !isGREASE(uint16(algorithm)) && !slices.Contains(chromePostQuantumSignatureAlgorithms, algorithm) {
 				merged = append(merged, algorithm)
 			}
 		}
@@ -119,6 +161,7 @@ func (p Profile) clientHelloSpec(alpnOverride []string, resumable bool) (*utls.C
 	}
 	if p.ClientHelloID().Client == utls.HelloChrome_Auto.Client {
 		applyChromeSignatureAlgorithms(&spec)
+		spec.Extensions = permuteChromeExtensions(insertBeforeTrailingGREASE(spec.Extensions, chromeTrustAnchorsExtension()))
 	}
 	if alpnOverride != nil {
 		filtered := spec.Extensions[:0]
@@ -149,6 +192,22 @@ func appendPreSharedKeyExtension(spec *utls.ClientHelloSpec) {
 	spec.Extensions = append(spec.Extensions, &utls.UtlsPreSharedKeyExtension{})
 }
 
+func (p Profile) chromeTLSClient(rawConn net.Conn, serverName string, keyLog io.Writer, alpnOverride []string, sessionCache utls.ClientSessionCache, insecureSkipVerify bool) (*utls.UConn, error) {
+	config := chromeTLSConfig(serverName, insecureSkipVerify, keyLog)
+	config.ClientSessionCache = sessionCache
+	config.OmitEmptyPsk = true
+	spec, err := p.clientHelloSpec(alpnOverride, sessionCache != nil)
+	if err != nil {
+		return nil, err
+	}
+	uConn := utls.UClient(rawConn, config, utls.HelloCustom)
+	if err := uConn.ApplyPreset(spec); err != nil {
+		return nil, err
+	}
+
+	return uConn, nil
+}
+
 func (p Profile) dialTLS(ctx context.Context, network, address string, keyLog io.Writer, alpnOverride []string, sessionCache utls.ClientSessionCache, options TLSOptions) (net.Conn, error) {
 	dialContext := options.DialContext
 	if dialContext == nil {
@@ -166,21 +225,8 @@ func (p Profile) dialTLS(ctx context.Context, network, address string, keyLog io
 		}
 		serverName = host
 	}
-	config := &utls.Config{
-		ServerName:         serverName,
-		KeyLogWriter:       keyLog,
-		InsecureSkipVerify: options.InsecureSkipVerify,
-		ClientSessionCache: sessionCache,
-		OmitEmptyPsk:       true,
-	}
-
-	spec, err := p.clientHelloSpec(alpnOverride, sessionCache != nil)
+	uConn, err := p.chromeTLSClient(rawConn, serverName, keyLog, alpnOverride, sessionCache, options.InsecureSkipVerify)
 	if err != nil {
-		rawConn.Close()
-		return nil, err
-	}
-	uConn := utls.UClient(rawConn, config, utls.HelloCustom)
-	if err := uConn.ApplyPreset(spec); err != nil {
 		rawConn.Close()
 		return nil, err
 	}

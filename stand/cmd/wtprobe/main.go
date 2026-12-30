@@ -129,7 +129,6 @@ func run(address, serverName, mode, requestPath, origin string) error {
 		Transport:          headless.QUICWebTransport,
 		ServerName:         serverName,
 		InsecureSkipVerify: true,
-		EnableDatagrams:    true,
 		KeepAlivePeriod:    15 * time.Second,
 		MaxIdleTimeout:     30 * time.Second,
 		KeyLogWriter:       keyLog,

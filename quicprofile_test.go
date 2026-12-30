@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"encoding/binary"
 	"slices"
 	"testing"
 
@@ -9,7 +10,6 @@ import (
 
 var (
 	chromeWebTransportExtensions  = []uint16{0x0000, 0x000a, 0x000d, 0x0010, 0x001b, 0x002b, 0x002d, 0x0033, 0x0039, 0x44cd}
-	chromeWebTransportGroups      = []utls.CurveID{0x001d, 0x0017, 0x0018}
 	chromeQUICSignatureAlgorithms = []utls.SignatureScheme{
 		0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601, 0x0201,
 	}
@@ -66,14 +66,6 @@ func TestWebTransportHelloCarriesTheBoringSSLDefaults(t *testing.T) {
 
 	for _, extension := range spec.Extensions {
 		switch typed := extension.(type) {
-		case *utls.SupportedCurvesExtension:
-			want := chromeWebTransportGroups
-			if measuredChromeMajorVersion >= boringSSLMLKEMDefaultChromeMajorVersion {
-				want = append([]utls.CurveID{0x11ec}, want...)
-			}
-			if !slices.Equal(typed.Curves, want) {
-				t.Fatalf("groups %#04x, DefaultSupportedGroupIds for chrome %d is %#04x", typed.Curves, measuredChromeMajorVersion, want)
-			}
 		case *utls.SignatureAlgorithmsExtension:
 			if !slices.Equal(typed.SupportedSignatureAlgorithms, chromeQUICSignatureAlgorithms) {
 				t.Fatalf("signature algorithms %#04x, kVerifySignatureAlgorithms is %#04x", typed.SupportedSignatureAlgorithms, chromeQUICSignatureAlgorithms)
@@ -86,11 +78,14 @@ func TestHTTP3HelloAddsWhatTheSessionPoolConfigures(t *testing.T) {
 	webTransport := specExtensionIDs(t, ChromeWindows.quicClientHelloSpec(QUICWebTransport, []string{"h3"}))
 	http3 := specExtensionIDs(t, ChromeWindows.quicClientHelloSpec(QUICHTTP3, []string{"h3"}))
 
-	if len(http3) != len(webTransport)+1 {
-		t.Fatalf("http3 carries %d extensions and webtransport %d; the only documented difference is the ECH extension", len(http3), len(webTransport))
+	if len(http3) != len(webTransport)+2 {
+		t.Fatalf("http3 carries %d extensions and webtransport %d; the documented differences are ECH and trust_anchors", len(http3), len(webTransport))
 	}
 	if !slices.Contains(http3, 0xfe0d) {
 		t.Fatalf("http3 extensions %#04x carry no ECH, but QuicChromiumClientSession::GetSSLConfig sets ech_grease_enabled", http3)
+	}
+	if !slices.Contains(http3, trustAnchorsExtensionID) {
+		t.Fatalf("http3 extensions %#04x carry no trust_anchors, but QuicChromiumClientSession::GetSSLConfig sets trust_anchor_ids", http3)
 	}
 
 	spec := ChromeWindows.quicClientHelloSpec(QUICHTTP3, []string{"h3"})
@@ -145,15 +140,29 @@ func TestQUICConfigCarriesTheChromeTransportParameters(t *testing.T) {
 	}
 }
 
-func TestQUICVersionInformationIsGreased(t *testing.T) {
-	for attempt := 0; attempt < 32; attempt++ {
+func TestQUICVersionInformationPlacesTheGREASEVersionLikeQuiche(t *testing.T) {
+	layouts := map[int]int{}
+	for range 64 {
 		information := chromeQUICVersionInformation()
-		if len(information) != 12 {
-			t.Fatalf("version_information is %d bytes, chrome sends 12", len(information))
+		if len(information) != 12 || binary.BigEndian.Uint32(information) != quicChosenVersion {
+			t.Fatalf("version_information %x, chrome sends the chosen version and two others", information)
 		}
-		greased := uint32(information[8])<<24 | uint32(information[9])<<16 | uint32(information[10])<<8 | uint32(information[11])
-		if greased&0x0f0f0f0f != 0x0a0a0a0a {
-			t.Fatalf("available version %#08x is not a greased version", greased)
+		greased := -1
+		for index := 1; index < 3; index++ {
+			version := binary.BigEndian.Uint32(information[4*index:])
+			switch {
+			case version&0x0f0f0f0f == 0x0a0a0a0a:
+				greased = index
+			case version != quicChosenVersion:
+				t.Fatalf("other version %#08x is neither GREASE nor the chosen version", version)
+			}
 		}
+		if greased < 0 {
+			t.Fatalf("version_information %x carries no GREASE version", information)
+		}
+		layouts[greased]++
+	}
+	if len(layouts) != 2 {
+		t.Fatalf("64 hellos put the GREASE version only at %v; quiche inserts it at a random index", layouts)
 	}
 }

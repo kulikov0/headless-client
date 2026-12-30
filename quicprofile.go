@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"slices"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
@@ -21,63 +22,72 @@ const (
 )
 
 const (
-	boringSSLMLKEMDefaultChromeMajorVersion = 153
-	quicInitialPacketSize                   = 1250
-	quicConnectionIDLength                  = 0
-	quicInitialMaxData                      = 15728640
-	quicInitialMaxStreamData                = 6291456
-	quicMaxIncomingStreams                  = 100
-	quicMaxIncomingUniStreams               = 103
-	quicMaxDatagramFrameSize                = 65536
-	quicTransportParametersExtensionID      = 57
-	quicVersionInformationParameterID       = 0x11
-	quicGoogleConnectionOptionsParameterID  = 0x3128
-	quicChosenVersion                       = 1
+	quicInitialPacketSize                  = 1250
+	quicConnectionIDLength                 = 0
+	quicInitialMaxData                     = 15728640
+	quicInitialMaxStreamData               = 6291456
+	quicMaxIncomingStreams                 = 100
+	quicMaxIncomingUniStreams              = 103
+	quicMaxDatagramFrameSize               = 65536
+	quicTransportParametersExtensionID     = 57
+	quicVersionInformationParameterID      = 0x11
+	quicGoogleConnectionOptionsParameterID = 0x3128
+	quicChosenVersion                      = 1
 )
 
 var (
 	boringSSLDefaultSignatureAlgorithms = []utls.SignatureScheme{
 		0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601, 0x0201,
 	}
+	boringSSLDefaultSupportedGroups = []utls.CurveID{utls.X25519MLKEM768, utls.X25519, utls.CurveP256, utls.CurveP384}
+	boringSSLPostQuantumGroups      = []utls.CurveID{utls.X25519MLKEM768, utls.CurveID(0x0202)}
+	chromeSupportedGroups           = []chromeGroup{
+		{id: utls.X25519MLKEM768, keyShare: true},
+		{id: utls.X25519, keyShare: true},
+		{id: utls.CurveP256},
+		{id: utls.CurveP384},
+	}
 	chromeGoogleConnectionOptions = []byte("ORIG")
 )
 
-func boringSSLDefaultSupportedGroups() []utls.CurveID {
-	groups := []utls.CurveID{utls.X25519, utls.CurveP256, utls.CurveP384}
-	if measuredChromeMajorVersion >= boringSSLMLKEMDefaultChromeMajorVersion {
-		return append([]utls.CurveID{utls.X25519MLKEM768}, groups...)
-	}
-
-	return groups
+type chromeGroup struct {
+	id       utls.CurveID
+	keyShare bool
 }
 
-func chromeQUICSupportedGroups(transport QUICTransport) []utls.CurveID {
-	groups := boringSSLDefaultSupportedGroups()
-	if transport != QUICHTTP3 {
-		return groups
-	}
-	for _, group := range groups {
-		if group == utls.X25519MLKEM768 {
-			return groups
-		}
-	}
-
-	return append([]utls.CurveID{utls.X25519MLKEM768}, groups...)
-}
-
-func chromeQUICKeyShares(groups []utls.CurveID) []utls.KeyShare {
-	shares := make([]utls.KeyShare, 0, 2)
-	for _, group := range groups {
-		if group == utls.X25519MLKEM768 || group == utls.X25519 {
-			shares = append(shares, utls.KeyShare{Group: group})
+func boringSSLDefaultKeyShares(groups []utls.CurveID) []utls.CurveID {
+	shares := []utls.CurveID{groups[0]}
+	postQuantum := slices.Contains(boringSSLPostQuantumGroups, groups[0])
+	for _, group := range groups[1:] {
+		if slices.Contains(boringSSLPostQuantumGroups, group) != postQuantum {
+			return append(shares, group)
 		}
 	}
 
 	return shares
 }
 
+func chromeQUICGroups(transport QUICTransport) (groups, shares []utls.CurveID) {
+	if transport != QUICHTTP3 {
+		groups = slices.Clone(boringSSLDefaultSupportedGroups)
+		return groups, boringSSLDefaultKeyShares(groups)
+	}
+	for _, group := range chromeSupportedGroups {
+		groups = append(groups, group.id)
+		if group.keyShare {
+			shares = append(shares, group.id)
+		}
+	}
+
+	return groups, shares
+}
+
 func (p Profile) quicClientHelloSpec(transport QUICTransport, alpn []string) *utls.ClientHelloSpec {
-	groups := chromeQUICSupportedGroups(transport)
+	groups, shareGroups := chromeQUICGroups(transport)
+	shares := make([]utls.KeyShare, 0, len(shareGroups))
+	for _, group := range shareGroups {
+		shares = append(shares, utls.KeyShare{Group: group})
+	}
 	extensions := []utls.TLSExtension{
 		&utls.UtlsCompressCertExtension{Algorithms: []utls.CertCompressionAlgo{utls.CertCompressionBrotli}},
 		&utls.SNIExtension{},
@@ -86,12 +96,12 @@ func (p Profile) quicClientHelloSpec(transport QUICTransport, alpn []string) *ut
 		&utls.GenericExtension{Id: quicTransportParametersExtensionID},
 		&utls.SignatureAlgorithmsExtension{SupportedSignatureAlgorithms: boringSSLDefaultSignatureAlgorithms},
 		&utls.ApplicationSettingsExtensionNew{SupportedProtocols: alpn},
-		&utls.KeyShareExtension{KeyShares: chromeQUICKeyShares(groups)},
+		&utls.KeyShareExtension{KeyShares: shares},
 		&utls.SupportedCurvesExtension{Curves: groups},
 		&utls.ALPNExtension{AlpnProtocols: alpn},
 	}
 	if transport == QUICHTTP3 {
-		extensions = append(extensions, utls.BoringGREASEECH())
+		extensions = append(extensions, utls.BoringGREASEECH(), chromeTrustAnchorsExtension())
 	}
 
 	return &utls.ClientHelloSpec{
@@ -99,7 +109,7 @@ func (p Profile) quicClientHelloSpec(transport QUICTransport, alpn []string) *ut
 		TLSVersMax:         utls.VersionTLS13,
 		CipherSuites:       []uint16{utls.TLS_AES_128_GCM_SHA256, utls.TLS_AES_256_GCM_SHA384, utls.TLS_CHACHA20_POLY1305_SHA256},
 		CompressionMethods: []uint8{0},
-		Extensions:         utls.ShuffleChromeTLSExtensions(extensions),
+		Extensions:         permuteChromeExtensions(extensions),
 	}
 }
 
@@ -111,10 +121,12 @@ func chromeGreasedQUICVersion() uint32 {
 }
 
 func chromeQUICVersionInformation() []byte {
-	out := make([]byte, 0, 12)
-	out = binary.BigEndian.AppendUint32(out, quicChosenVersion)
-	out = binary.BigEndian.AppendUint32(out, quicChosenVersion)
-	out = binary.BigEndian.AppendUint32(out, chromeGreasedQUICVersion())
+	others := []uint32{quicChosenVersion}
+	others = slices.Insert(others, randomIndex(len(others)+1), chromeGreasedQUICVersion())
+	out := binary.BigEndian.AppendUint32(make([]byte, 0, 4+4*len(others)), quicChosenVersion)
+	for _, version := range others {
+		out = binary.BigEndian.AppendUint32(out, version)
+	}
 
 	return out
 }
@@ -135,7 +147,6 @@ type QUICOptions struct {
 	ServerName         string
 	ALPN               []string
 	InsecureSkipVerify bool
-	EnableDatagrams    bool
 	KeepAlivePeriod    time.Duration
 	MaxIdleTimeout     time.Duration
 	KeyLogWriter       io.Writer
@@ -151,14 +162,10 @@ func (o QUICOptions) alpn() []string {
 
 func (p Profile) QUICConfig(options QUICOptions) (*utls.Config, *quic.Config) {
 	alpn := options.alpn()
-	tlsConfig := &utls.Config{
-		ServerName:         options.ServerName,
-		InsecureSkipVerify: options.InsecureSkipVerify,
-		NextProtos:         alpn,
-		KeyLogWriter:       options.KeyLogWriter,
-	}
+	tlsConfig := chromeTLSConfig(options.ServerName, options.InsecureSkipVerify, options.KeyLogWriter)
+	tlsConfig.NextProtos = alpn
 	quicConfig := &quic.Config{
-		EnableDatagrams:                options.EnableDatagrams,
+		EnableDatagrams:                true,
 		KeepAlivePeriod:                options.KeepAlivePeriod,
 		MaxIdleTimeout:                 options.MaxIdleTimeout,
 		TransportParameterOrder:        quic.TransportParameterOrderChrome,

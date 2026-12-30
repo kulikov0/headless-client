@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -34,24 +36,17 @@ func specSignatureAlgorithms(t *testing.T, profile Profile, alpnOverride []strin
 	return nil
 }
 
-func TestSignatureAlgorithmsMatchTheChromeCapture(t *testing.T) {
-	captured := []utls.SignatureScheme{
-		0x0904, 0x0905, 0x0906,
-		utls.ECDSAWithP256AndSHA256,
-		utls.PSSWithSHA256,
-		utls.PKCS1WithSHA256,
-		utls.ECDSAWithP384AndSHA384,
-		utls.PSSWithSHA384,
-		utls.PKCS1WithSHA384,
-		utls.PSSWithSHA512,
-		utls.PKCS1WithSHA512,
-	}
-
-	for _, alpnOverride := range [][]string{nil, {"http/1.1"}} {
-		got := specSignatureAlgorithms(t, ChromeWindows, alpnOverride)
-		if !slices.Equal(got, captured) {
-			t.Fatalf("alpnOverride=%v signature algorithms = %v, chrome sends %v", alpnOverride, got, captured)
+func TestSignatureAlgorithmGREASEIsDrawnPerConnection(t *testing.T) {
+	seen := map[uint16]bool{}
+	for range 64 {
+		value := uint16(specSignatureAlgorithms(t, ChromeWindows, nil)[0])
+		if !isGREASE(value) {
+			t.Fatalf("leading signature algorithm %#04x is not a GREASE value", value)
 		}
+		seen[value] = true
+	}
+	if len(seen) < 4 {
+		t.Fatalf("64 hellos drew %d GREASE values, BoringSSL draws one per handshake", len(seen))
 	}
 }
 
@@ -71,12 +66,80 @@ func TestSignatureAlgorithmsAreNotDuplicated(t *testing.T) {
 	}
 	applyChromeSignatureAlgorithms(spec)
 
-	got := specSignatureAlgorithms(t, ChromeWindows, nil)
-	for _, algorithm := range chromePostQuantumSignatureAlgorithms {
-		if slices.Contains(got[3:], algorithm) {
-			t.Fatalf("%#04x appears twice after a second apply", algorithm)
+	var got []utls.SignatureScheme
+	for _, extension := range spec.Extensions {
+		if signatureAlgorithms, ok := extension.(*utls.SignatureAlgorithmsExtension); ok {
+			got = signatureAlgorithms.SupportedSignatureAlgorithms
 		}
 	}
+	greased := 0
+	for _, algorithm := range got {
+		if isGREASE(uint16(algorithm)) {
+			greased++
+		}
+	}
+	if greased != 1 {
+		t.Fatalf("%d GREASE values after a second apply", greased)
+	}
+	for _, algorithm := range chromePostQuantumSignatureAlgorithms {
+		if slices.Contains(got[4:], algorithm) {
+			t.Fatalf("%#04x appears twice after a second apply", uint16(algorithm))
+		}
+	}
+}
+
+func extensionName(extension utls.TLSExtension) string {
+	if generic, ok := extension.(*utls.GenericExtension); ok {
+		return fmt.Sprintf("%T/%#04x", extension, generic.Id)
+	}
+
+	return fmt.Sprintf("%T", extension)
+}
+
+func assertUniformPermutation(t *testing.T, name string, runs int, spec func() *utls.ClientHelloSpec) {
+	t.Helper()
+	counts := map[string]map[int]int{}
+	movable := 0
+	for range runs {
+		extensions := spec().Extensions
+		movable = 0
+		for index, extension := range extensions {
+			if _, ok := extension.(*utls.UtlsGREASEExtension); ok {
+				continue
+			}
+			movable++
+			if counts[extensionName(extension)] == nil {
+				counts[extensionName(extension)] = map[int]int{}
+			}
+			counts[extensionName(extension)][index]++
+		}
+	}
+	expected := 1 / float64(movable)
+	tolerance := 6 * math.Sqrt(expected*(1-expected)/float64(runs))
+	for extension, slots := range counts {
+		for slot, count := range slots {
+			if frequency := float64(count) / float64(runs); math.Abs(frequency-expected) > tolerance {
+				t.Fatalf("%s: %s sits in slot %d with frequency %.3f, a uniform permutation of %d gives %.3f", name, extension, slot, frequency, movable, expected)
+			}
+		}
+	}
+}
+
+func TestChromeExtensionsArePermutedUniformly(t *testing.T) {
+	assertUniformPermutation(t, "tcp", 20000, func() *utls.ClientHelloSpec {
+		spec := tcpHelloSpec(t)
+		last := len(spec.Extensions) - 1
+		if _, ok := spec.Extensions[0].(*utls.UtlsGREASEExtension); !ok {
+			t.Fatal("the hello no longer opens with GREASE")
+		}
+		if _, ok := spec.Extensions[last].(*utls.UtlsGREASEExtension); !ok {
+			t.Fatal("the hello no longer closes with GREASE")
+		}
+		return spec
+	})
+	assertUniformPermutation(t, "quic", 20000, func() *utls.ClientHelloSpec {
+		return ChromeWindows.quicClientHelloSpec(QUICHTTP3, []string{"h3"})
+	})
 }
 
 func dialWithOptions(t *testing.T, address string, options TLSOptions, sessionCache utls.ClientSessionCache) []byte {

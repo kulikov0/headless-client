@@ -6,7 +6,7 @@ import (
 	utls "github.com/refraction-networking/utls"
 )
 
-const measuredChromeMajorVersion = 151
+const measuredChromeMajorVersion = 159
 
 var measuredChromeVersion = strconv.Itoa(measuredChromeMajorVersion)
 
