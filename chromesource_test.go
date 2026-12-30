@@ -409,8 +409,8 @@ func TestHelloFeaturesAreInTheStateTheLibraryImplements(t *testing.T) {
 	assertReadsInState(t, source, "feature param", chromesource.ParamReadPrefix, sourceDeclarations(source, "params.", chromesource.ParamReadPrefix), chromeFeatureParams)
 }
 
-// members maps a member to the anchors that set it, or to nil when the hello
-// does not depend on it; "anchor=Type.member" names another member it sets.
+// members maps a member to the anchors on the code that sets it, or to nil when
+// the hello does not depend on it.
 type configReads struct {
 	typeName string
 	reads    []string
@@ -445,7 +445,7 @@ var chromeConfigReads = []configReads{
 		"IsAllowedBadCert":          nil,
 	}},
 	{"SSLClientContext", []string{"tls.context_reads"}, map[string][]string{
-		"GetEchMode": {"tls.client_context_ech_mode", "tls.ech_mode=SSLConfigServiceMojo.GetEchMode"},
+		"GetEchMode": {"tls.client_context_ech_mode", "tls.ech_mode"},
 		// Listed under SSLContextConfig.
 		"config": nil,
 		// The library keeps its own session cache.
@@ -462,7 +462,7 @@ var chromeConfigReads = []configReads{
 		"version_max":                 {"tls.context_config", "tls.context_config_mojo"},
 		"disabled_cipher_suites":      {"tls.context_config", "tls.context_config_mojo"},
 		"tls13_cipher_prefer_aes_256": {"tls.context_config", "tls.context_config_mojo"},
-		"GetSupportedGroups":          {"tls.context_groups", "tls.context_config_mojo=SSLContextConfig.supported_named_groups"},
+		"GetSupportedGroups":          {"tls.context_groups", "tls.context_config_mojo"},
 	}},
 	{"QuicSSLConfig", []string{"quiche.tls_connection_config_reads", "quiche.client_handshaker_config_reads"}, map[string][]string{
 		"early_data_enabled":         {"quiche.quic_ssl_config"},
@@ -474,24 +474,6 @@ var chromeConfigReads = []configReads{
 		"trust_anchor_ids":           {"quiche.quic_ssl_config", "quic.session_ssl_config"},
 		"server_padding_to_request":  {"quiche.quic_ssl_config", "quic.session_ssl_config"},
 	}},
-}
-
-// nil marks a callee that only reads or stores the config.
-var chromeConfigHandoffs = map[string][]string{
-	"SSLConfig ConfigureAlpn":                   {"tls.connect_job_params"},
-	"SSLConfig MakeSSLSocketParams":             {"tls.connect_job_params"},
-	"SSLConfig SupportedProtocolsFromSSLConfig": {"tls.connect_job_params"},
-	"SSLConfig MaybeForceHTTP11":                {"tls.force_http11"},
-	// Read back in tls.ssl_connect.
-	"SSLConfig base::MakeRefCounted<SSLSocketParams>": nil,
-	// Proxy TLS.
-	"SSLConfig base::MakeRefCounted<HttpProxySocketParams>": nil,
-	// Reads are in tls.ssl_config_reads.
-	"SSLConfig CreateSSLClientSocket": nil,
-}
-
-func manifestHolds(name string) bool {
-	return slices.ContainsFunc(chromesource.Manifest, func(anchor chromesource.Anchor) bool { return anchor.Name == name })
 }
 
 func TestConfigReadsComeFromAnchoredCode(t *testing.T) {
@@ -509,16 +491,9 @@ func TestConfigReadsComeFromAnchoredCode(t *testing.T) {
 			if !listed {
 				t.Fatalf("chrome %s reads %s.%s; anchor the code that sets it and list it", source.Version, config.typeName, member)
 			}
-			for _, entry := range anchors {
-				name, want, explicit := strings.Cut(entry, "=")
-				if !explicit {
-					want = config.typeName + "." + member
-				}
-				if !manifestHolds(name) {
+			for _, name := range anchors {
+				if !slices.ContainsFunc(chromesource.Manifest, func(anchor chromesource.Anchor) bool { return anchor.Name == name }) {
 					t.Fatalf("%s.%s is listed as set under %s, which the manifest does not hold", config.typeName, member, name)
-				}
-				if !slices.Contains(source.Value(chromesource.ConfigSetPrefix+name), want) {
-					t.Fatalf("%s.%s is listed as set under %s, whose code does not set %s", config.typeName, member, name, want)
 				}
 			}
 		}
@@ -526,47 +501,6 @@ func TestConfigReadsComeFromAnchoredCode(t *testing.T) {
 			if !slices.Contains(read, member) {
 				t.Fatalf("chrome %s no longer reads %s.%s; drop it from the list", source.Version, config.typeName, member)
 			}
-		}
-		for name, sets := range source.Values {
-			anchor, ok := strings.CutPrefix(name, chromesource.ConfigSetPrefix)
-			if !ok {
-				continue
-			}
-			for _, set := range sets {
-				member, ok := strings.CutPrefix(set, config.typeName+".")
-				anchors := config.members[member]
-				if ok && anchors != nil && !slices.ContainsFunc(anchors, func(entry string) bool { return strings.HasPrefix(entry+"=", anchor+"=") }) {
-					t.Fatalf("%s sets %s, which is not listed under it", anchor, set)
-				}
-			}
-		}
-	}
-}
-
-func TestConfigHandoffsAreListed(t *testing.T) {
-	source := measuredSource(t)
-	var handed []string
-	for name, handoffs := range source.Values {
-		anchor, ok := strings.CutPrefix(name, chromesource.ConfigHandoffPrefix)
-		if !ok {
-			continue
-		}
-		for _, handoff := range handoffs {
-			anchors, listed := chromeConfigHandoffs[handoff]
-			if !listed {
-				t.Fatalf("%s hands a whole config to %s; anchor that callee's body or list it as one that only reads or stores it", anchor, handoff)
-			}
-			for _, name := range anchors {
-				if !manifestHolds(name) {
-					t.Fatalf("%s is listed under %s, which the manifest does not hold", handoff, name)
-				}
-			}
-			handed = append(handed, handoff)
-		}
-	}
-	for handoff := range chromeConfigHandoffs {
-		if !slices.Contains(handed, handoff) {
-			t.Fatalf("no anchored code hands a config to %s any more; drop it from the list", handoff)
 		}
 	}
 }

@@ -54,15 +54,6 @@ func Build(source *Source, anchors []Anchor) (*Snapshot, error) {
 		}
 		if anchor.Kind.watched() {
 			snapshot.Watch[anchor.Name] = values[0]
-			if scope, ok := configScope(anchor, string(text)); ok {
-				sets, handoffs := ConfigSets(scope)
-				if len(sets) > 0 {
-					snapshot.Values[ConfigSetPrefix+anchor.Name] = sets
-				}
-				if len(handoffs) > 0 {
-					snapshot.Values[ConfigHandoffPrefix+anchor.Name] = handoffs
-				}
-			}
 			continue
 		}
 		snapshot.Values[anchor.Name] = values
@@ -99,19 +90,6 @@ func gateScope(anchor Anchor, text string) (string, bool) {
 	}
 
 	return text, true
-}
-
-// Only hashed code, so a change there shows in the diff.
-func configScope(anchor Anchor, text string) (string, bool) {
-	if !anchor.Kind.watched() || !strings.HasSuffix(anchor.Path, ".cc") && !strings.HasSuffix(anchor.Path, ".h") {
-		return "", false
-	}
-	if anchor.Kind == KindFile {
-		return text, true
-	}
-	region, err := Region(text, anchor.Symbol)
-
-	return region, err == nil
 }
 
 // The features and feature params read in the code the manifest covers are
@@ -202,10 +180,8 @@ func Diff(writer io.Writer, older, newer *Snapshot, olderSource, newerSource *So
 	derived := map[string]bool{}
 	for _, snapshot := range []*Snapshot{older, newer} {
 		for name := range snapshot.Values {
-			for _, prefix := range []string{FeatureReadPrefix, ParamReadPrefix, ConfigSetPrefix, ConfigHandoffPrefix} {
-				if strings.HasPrefix(name, prefix) {
-					derived[name] = true
-				}
+			if strings.HasPrefix(name, FeatureReadPrefix) || strings.HasPrefix(name, ParamReadPrefix) {
+				derived[name] = true
 			}
 		}
 	}

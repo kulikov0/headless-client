@@ -187,10 +187,8 @@ library embeds the file and builds both the extension and the verifier from it.
 A manifest entry either extracts a value, such as a constant, an array, a
 feature default or the trust anchor IDs, or watches a function or a file by
 hash. The snapshot also lists the features and feature params read in the code
-each entry covers, under `features.read` and `params.read`, and what each
-watched entry sets on the TLS config types and the calls it hands one to, under
-`config.sets` and `config.handoffs`. An extraction that finds nothing is
-recorded as missing. `diff` prints changed values, feature flips, and a unified diff for every
+each entry covers, under `features.read` and `params.read`. An extraction that
+finds nothing is recorded as missing. `diff` prints changed values, feature flips, and a unified diff for every
 watched region that changed.
 
 To move the profile to a new Chrome:
@@ -206,9 +204,8 @@ To move the profile to a new Chrome:
 6. Fix the library until `go test ./...` passes. A feature or feature param read
    in the code the manifest covers that `chromeFeatureStates` or
    `chromeFeatureParams` does not list, a changed default, a config field the
-   hello code reads that `chromeConfigReads` does not list or that its listed
-   entries no longer set, a call handed a config that `chromeConfigHandoffs`
-   does not list, or a lost anchor fails a test until it is handled.
+   hello code reads that `chromeConfigReads` does not list, or a lost anchor
+   fails a test until it is handled.
 
 The values are only as good as the manifest. A value that is chosen at run time,
 such as a feature-gated branch or a Finch override, needs its own entry and
