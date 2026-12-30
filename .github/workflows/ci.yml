@@ -8,11 +8,17 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - go-version-file: go.mod
+          - go-version: stable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ matrix.go-version-file }}
+          go-version: ${{ matrix.go-version }}
       - name: gofmt
         run: |
           unformatted="$(gofmt -l . | grep -v '^internal/dtls/' | grep -v '^internal/ice/' | grep -v '^internal/chromehttp2/' | grep -v '^webrtc/' | grep -v '^websocket/' || true)"
