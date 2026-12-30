@@ -147,9 +147,11 @@ type QUICOptions struct {
 	ServerName         string
 	ALPN               []string
 	InsecureSkipVerify bool
-	KeepAlivePeriod    time.Duration
-	MaxIdleTimeout     time.Duration
-	KeyLogWriter       io.Writer
+	// Deprecated: datagrams are always on, as in Chrome.
+	EnableDatagrams bool
+	KeepAlivePeriod time.Duration
+	MaxIdleTimeout  time.Duration
+	KeyLogWriter    io.Writer
 }
 
 func (o QUICOptions) alpn() []string {

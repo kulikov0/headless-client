@@ -101,7 +101,10 @@ func TestHTTP3HelloAddsWhatTheSessionPoolConfigures(t *testing.T) {
 }
 
 func TestQUICConfigCarriesTheChromeTransportParameters(t *testing.T) {
-	_, webTransport := ChromeWindows.QUICConfig(QUICOptions{Transport: QUICWebTransport})
+	_, webTransport := ChromeWindows.QUICConfig(QUICOptions{Transport: QUICWebTransport, EnableDatagrams: false})
+	if !webTransport.EnableDatagrams {
+		t.Fatal("EnableDatagrams false turned datagrams off; quiche advertises max_datagram_frame_size on every connection")
+	}
 	if webTransport.TransportParameterOrder != 1 {
 		t.Fatalf("transport parameter order %d, chrome shuffles and the fork calls that mode 1", webTransport.TransportParameterOrder)
 	}

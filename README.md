@@ -144,13 +144,14 @@ conn, err := headless.ChromeWindows.DialQUIC(ctx, address, headless.QUICOptions{
 })
 ```
 
-`QUICOptions` has seven fields. `Transport` selects the ClientHello and is
+`QUICOptions` has eight fields. `Transport` selects the ClientHello and is
 described below. `ServerName` sets the SNI value and defaults to the host part
 of `address`. `ALPN` sets the ALPN list and defaults to `h3`.
-`InsecureSkipVerify` disables certificate verification. `KeepAlivePeriod` and
-`MaxIdleTimeout` set the matching QUIC timers. `KeyLogWriter` receives the QUIC
-session keys. RFC 9221 datagrams are always on, because quiche advertises
-max_datagram_frame_size on every connection.
+`InsecureSkipVerify` disables certificate verification. `EnableDatagrams` is
+deprecated, ignored, and will be removed in a later version: RFC 9221 datagrams
+are always on, because quiche advertises max_datagram_frame_size on every
+connection. `KeepAlivePeriod` and `MaxIdleTimeout` set the matching QUIC timers.
+`KeyLogWriter` receives the QUIC session keys.
 
 `QUICConfig` returns the TLS config and the QUIC config without dialing. Use it
 when the caller builds its own transport.
