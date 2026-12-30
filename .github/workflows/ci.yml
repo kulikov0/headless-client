@@ -26,3 +26,21 @@ jobs:
         run: go vet ./...
       - name: test
         run: go test ./...
+
+  stand:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: stand/go.mod
+      - name: build, vet and test
+        working-directory: stand
+        run: |
+          go build ./...
+          go vet ./...
+          go test ./...
+      - name: build the image
+        run: docker build --platform linux/amd64 -f stand/Dockerfile -t headlessclient-stand .
+      - name: check the image
+        run: docker run --rm --platform linux/amd64 headlessclient-stand bash -c 'set -e; for script in /stand/*.sh; do bash -n "$script"; done; wirediff -h 2>&1 | grep -q usage; google-chrome --version'
