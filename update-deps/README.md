@@ -102,7 +102,7 @@ Steps:
 
     ./update-deps/chromehttp2.sh [version]
 
-Default version: v0.55.0.
+Default version: v0.65.0.
 
 Steps:
 

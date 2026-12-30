@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:-v0.55.0}"
+VERSION="${1:-v0.65.0}"
 UD="$REPO/update-deps"
 DST="$REPO/internal/chromehttp2"
 MOD="github.com/kulikov0/headless-client/internal/chromehttp2"

@@ -38,13 +38,9 @@ func TestEncodeHeadersLeadsWithTheChromePseudoHeaderOrder(t *testing.T) {
 		},
 	})
 
-	want := []string{":method", ":authority", ":scheme", ":path", "content-length"}
-	if len(names) < len(want) {
-		t.Fatalf("only %d headers encoded: %v", len(names), names)
-	}
-	if fmt.Sprint(names[:len(want)]) != fmt.Sprint(want) {
-		t.Fatalf("leading headers = %v, want %v, go sends :authority first and content-length last",
-			names[:len(want)], want)
+	want := []string{":method", ":authority", ":scheme", ":path", "content-length", "user-agent", "content-type", "accept"}
+	if fmt.Sprint(names) != fmt.Sprint(want) {
+		t.Fatalf("headers = %v, want %v, go sends :authority first and content-length last", names, want)
 	}
 }
 

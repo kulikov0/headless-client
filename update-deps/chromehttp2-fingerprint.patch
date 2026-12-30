@@ -1,6 +1,6 @@
 --- a/transport.go
 +++ b/transport.go
-@@ -57,6 +57,11 @@
+@@ -58,6 +58,14 @@
  	// defaultMaxConcurrentStreams is a connections default maxConcurrentStreams
  	// if the server doesn't include one in its initial SETTINGS frame.
  	defaultMaxConcurrentStreams = 1000
@@ -9,10 +9,13 @@
 +	chromeInitialWindowSize = 6291456
 +	chromeMaxHeaderListSize = 262144
 +	chromeConnFlowIncrement = 15663105
++
++	// x/net bounds declared trailers by 32 bytes each of the 262144 list.
++	maxDeclaredTrailers = 8192
  )
- 
+
  type transportInternal struct {
-@@ -510,7 +515,7 @@
+@@ -511,7 +519,7 @@
  	if t.CountError != nil {
  		cc.fr.countError = t.CountError
  	}
@@ -21,7 +24,7 @@
  	cc.fr.ReadMetaHeaders = hpack.NewDecoder(maxHeaderTableSize, nil)
  	cc.fr.MaxHeaderListSize = t.maxHeaderListSize()
  
-@@ -523,22 +528,19 @@
+@@ -524,22 +532,19 @@
  		cc.tlsState = &state
  	}
  
@@ -50,6 +53,17 @@
  	cc.bw.Flush()
  	if cc.werr != nil {
  		cc.Close()
+@@ -2064,7 +2069,9 @@
+ 				res.Trailer = t
+ 			}
+ 			foreachHeaderElement(hf.Value, func(v string) {
+-				t[httpcommon.CanonicalHeader(v)] = nil
++				if len(t) < maxDeclaredTrailers {
++					t[httpcommon.CanonicalHeader(v)] = nil
++				}
+ 			})
+ 		} else {
+ 			vv := header[key]
 --- a/internal/httpcommon/request.go
 +++ b/internal/httpcommon/request.go
 @@ -55,6 +55,107 @@
@@ -203,3 +217,29 @@
  		if param.AddGzipHeader {
  			f("accept-encoding", "gzip")
  		}
+--- a/frame.go
++++ b/frame.go
+@@ -1744,21 +1744,8 @@
+ 			return
+ 		}
+
+-		var remainSize *uint32
+-		var size uint32
+-		if hf.Name == "trailer" {
+-			remainSize = &trailersRemainSize
+-			fieldCount := strings.Count(hf.Value, ",") + 1
+-			// Rather than actually constructing hpack.HeaderField for each
+-			// trailer field and cumulatively adding its Size, just do the math
+-			// manually to avoid unnecessary work. This does make it so
+-			// whitespaces after comma are counted against the budget, but that
+-			// should be innocuous.
+-			size = uint32(len(hf.Value)-fieldCount+1) + uint32(fieldCount)*hpack.HeaderField{}.Size()
+-		} else {
+-			remainSize = &headersRemainSize
+-			size = hf.Size()
+-		}
++		remainSize := &headersRemainSize
++		size := hf.Size()
+ 		if size > *remainSize {
+ 			hdec.SetEmitEnabled(false)
+ 			mh.Truncated = true
