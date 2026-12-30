@@ -112,8 +112,11 @@ Steps:
 3. Rewrite the golang.org/x/net/internal import paths to the internal path.
 4. Remove the canonical import comment from http2.go.
 5. Apply chromehttp2-fingerprint.patch.
-6. Copy the tests from _chromehttp2-tests.
-7. Build and test internal/chromehttp2.
+6. Delete transport_wrap.go and server_wrap.go and their http2legacy build
+   constraints. On Go 1.27 x/net wraps net/http's HTTP/2 instead, which sends
+   Go's SETTINGS.
+7. Copy the tests from _chromehttp2-tests.
+8. Build and test internal/chromehttp2.
 
 ## chromequic.sh
 

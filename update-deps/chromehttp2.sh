@@ -40,6 +40,20 @@ perl -pi -e 's#^package http2 // import "golang.org/x/net/http2"#package http2#'
 
 apply_patch "$DST" "$UD/chromehttp2-fingerprint.patch"
 
+# On go1.27 x/net wraps net/http's HTTP/2, which the patch does not reach.
+for f in transport_wrap.go server_wrap.go; do
+  if [ ! -f "$DST/$f" ]; then
+    echo "$f missing: x/net no longer picks its go1.27 implementation this way" >&2
+    exit 1
+  fi
+done
+rm "$DST"/*_wrap.go
+perl -ni -e 'print unless m{^//go:build !\(go1\.27 && !http2legacy\)$}' "$DST"/*.go
+if grep -rq 'http2legacy' "$DST" --include='*.go'; then
+  echo "residual http2legacy build constraints remain" >&2
+  exit 1
+fi
+
 cp "$UD/_chromehttp2-tests/chrome_fingerprint_test.go" "$DST/chrome_fingerprint_test.go"
 cp "$UD/_chromehttp2-tests/httpcommon/header_order_test.go" "$DST/internal/httpcommon/header_order_test.go"
 
