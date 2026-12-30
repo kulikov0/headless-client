@@ -15,7 +15,20 @@ var ja4Versions = map[uint16]string{
 	0x0301: "10",
 }
 
+// JA4 hashes the signature algorithms as they appear, GREASE included, which is
+// what tshark does. Chrome leads them with a GREASE value since 152, so its JA4
+// changes on every connection.
 func (h *Hello) JA4() string {
+	return h.ja4(h.SignatureAlgorithms)
+}
+
+// JA4WithoutSignatureGREASE is JA4 with GREASE removed from the signature
+// algorithms, so two Chrome hellos that differ only in that value compare equal.
+func (h *Hello) JA4WithoutSignatureGREASE() string {
+	return h.ja4(WithoutGREASE(h.SignatureAlgorithms))
+}
+
+func (h *Hello) ja4(signatureAlgorithms []uint16) string {
 	if h.IsDTLS() {
 		return ""
 	}
@@ -60,7 +73,7 @@ func (h *Hello) JA4() string {
 	}
 	sort.Strings(hashed)
 
-	signatures := hexList(h.SignatureAlgorithms)
+	signatures := hexList(signatureAlgorithms)
 
 	return fmt.Sprintf("%s%s%s%02d%02d%s_%s_%s",
 		transport, versionCode, serverNameCode,

@@ -78,6 +78,8 @@ type Hello struct {
 	ALPN                []string             `json:"alpn,omitempty"`
 	QUICTransportParams []QUICTransportParam `json:"quicTransportParams,omitempty"`
 	UseSRTPProfiles     []uint16             `json:"useSrtpProfiles,omitempty"`
+	PSKTicketAges       []uint32             `json:"pskTicketAges,omitempty"`
+	PSKBinderLengths    []int                `json:"pskBinderLengths,omitempty"`
 	Raw                 []byte               `json:"raw"`
 }
 
@@ -94,6 +96,18 @@ func (h *Hello) ExtensionOffset(extensionType uint16) int {
 		}
 	}
 	return -1
+}
+
+// ExtensionBody returns the body of an extension, or nil when the hello does not
+// carry it.
+func (h *Hello) ExtensionBody(extensionType uint16) []byte {
+	for _, extension := range h.Extensions {
+		start := extension.Offset + 4
+		if extension.Type == extensionType && start+int(extension.Length) <= len(h.Raw) {
+			return h.Raw[start : start+int(extension.Length)]
+		}
+	}
+	return nil
 }
 
 func (h *Hello) ExtensionTypes() []uint16 {
@@ -383,7 +397,36 @@ func applyKnownExtension(hello *Hello, extensionType uint16, body []byte) {
 		}
 	case extKeyShare:
 		hello.KeyShareGroups, hello.KeyShareLengths = parseKeyShare(body)
+	case extPreSharedKey:
+		hello.PSKTicketAges, hello.PSKBinderLengths = parsePreSharedKey(body)
 	}
+}
+
+func parsePreSharedKey(body []byte) (ages []uint32, binders []int) {
+	if len(body) < 2 {
+		return nil, nil
+	}
+	end := 2 + int(binary.BigEndian.Uint16(body))
+	if end+2 > len(body) {
+		return nil, nil
+	}
+	for pos := 2; pos+2 <= end; {
+		pos += 2 + int(binary.BigEndian.Uint16(body[pos:]))
+		if pos+4 > end {
+			break
+		}
+		ages = append(ages, binary.BigEndian.Uint32(body[pos:]))
+		pos += 4
+	}
+	for pos := end + 2; pos < len(body); {
+		length := int(body[pos])
+		pos += 1 + length
+		if pos > len(body) {
+			break
+		}
+		binders = append(binders, length)
+	}
+	return ages, binders
 }
 
 func parseServerName(body []byte) string {

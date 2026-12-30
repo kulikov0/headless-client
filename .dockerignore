@@ -1,0 +1,8 @@
+*
+!go.mod
+!go.sum
+!internal/wire/
+!stand/go.mod
+!stand/go.sum
+!stand/cmd/wirediff/
+!stand/container/

@@ -4,6 +4,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 image=headlessclient-stand
 container=hc-stand
+platform=linux/amd64
 display=:100
 vnc_port=5900
 web_port=${HC_STAND_WEB_PORT:-6090}
@@ -11,8 +12,8 @@ web_port=${HC_STAND_WEB_PORT:-6090}
 usage() {
   cat >&2 <<'EOF'
 usage:
-  stand.sh build
-  stand.sh run [--secs N] [--url URL] [--keep-profile] [--browser-flags FLAGS]
+  stand.sh build [--chrome VERSION --sha256 HASH]
+  stand.sh run [--secs N] [--url URL] [--keep-profile] [--component-update] [--browser-flags FLAGS]
                [--out DIR] [--no-browser]
                [--role NAME:PATH]... [--role-args NAME:ARGS]... [--file PATH]...
   stand.sh diff DIR [wirediff args]
@@ -24,6 +25,8 @@ Each role gets its own netns, so no other role's packets can land in its capture
 /stand/files. The browser is a role too, named browser, driven by --url.
 Without --secs the browser stays up and the capture stops when you press Enter.
 diff runs the analysis inside the container, so the host needs no tshark and no Go.
+build installs google-chrome-stable VERSION from dl.google.com and checks HASH,
+the SHA256 of the .deb. Without --chrome it uses the version pinned in the Dockerfile.
 EOF
   exit 1
 }
@@ -46,7 +49,7 @@ start_container() {
   fi
 
   if ! docker inspect "$container" >/dev/null 2>&1; then
-    docker run -d --name "$container" --init \
+    docker run -d --name "$container" --init --platform "$platform" \
       --cap-add=NET_ADMIN --cap-add=SYS_ADMIN \
       -p "$web_port:$web_port" \
       "$image" >/dev/null
@@ -57,7 +60,17 @@ start_container() {
 
 case ${1:-} in
   build)
-    docker build -t "$image" "$here"
+    shift
+    build_args=()
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --chrome) build_args+=(--build-arg "CHROME_VERSION=$2"); shift 2 ;;
+        --sha256) build_args+=(--build-arg "CHROME_SHA256=$2"); shift 2 ;;
+        *) usage ;;
+      esac
+    done
+    [ ${#build_args[@]} -ne 2 ] || { echo "--chrome and --sha256 go together" >&2; exit 1; }
+    docker build --platform "$platform" ${build_args[@]+"${build_args[@]}"} -f "$here/Dockerfile" -t "$image" "$here/.."
     ;;
 
   diff)
@@ -86,6 +99,7 @@ case ${1:-} in
     out=$here/captures/$(date -u +%Y%m%dT%H%M%SZ)
     browser=1
     keep_profile=
+    component_update=
     browser_flags=
     declare -A role_binaries=()
     declare -A role_arguments=()
@@ -108,6 +122,7 @@ case ${1:-} in
         --out) out=$2; shift 2 ;;
         --no-browser) browser=0; shift ;;
         --keep-profile) keep_profile=--keep-profile; shift ;;
+        --component-update) component_update=--component-update; shift ;;
         --browser-flags) browser_flags="-- $2"; shift 2 ;;
         *) usage ;;
       esac
@@ -136,7 +151,7 @@ case ${1:-} in
     if [ "$browser" -eq 1 ]; then
       in_container_detached /stand/display.sh "$display" "$vnc_port" "$web_port"
       sleep 2
-      roles+=("browser=/stand/chromium.sh --display $display --url '$url' $keep_profile $browser_flags")
+      roles+=("browser=/stand/chrome.sh --display $display --url '$url' $keep_profile $component_update $browser_flags")
     fi
     for name in ${role_names[@]+"${role_names[@]}"}; do
       binary=${role_binaries[$name]}

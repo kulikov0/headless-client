@@ -5,7 +5,7 @@ binaries at the same time, then compares their TLS, DTLS and QUIC handshakes.
 Use it to check whether a client built with `headlessclient` produces the same
 wire fingerprint as Chrome.
 
-The stand runs a pinned version of Chromium inside a Docker container. Analysis
+The stand runs a pinned build of Google Chrome inside a Docker container. Analysis
 also runs inside the container, so your host does not need Wireshark, tshark, or
 Go.
 
@@ -22,13 +22,23 @@ passes them automatically.
 ./stand.sh build
 ```
 
-The build downloads packages from `snapshot.debian.org` at a fixed timestamp and
-compiles the `wirediff` analysis tool. It takes several minutes the first time
+The build downloads packages from `snapshot.debian.org` at a fixed timestamp,
+installs `google-chrome-stable` from `dl.google.com`, and compiles the
+`wirediff` analysis tool. It takes several minutes the first time
 and is cached afterwards.
 
-Rebuild the image after you change any file under `container/`, `cmd/`, or
-`internal/`. Those files are copied into the image, so edits on the host do not
-reach a running container until you rebuild.
+To build another Chrome version, pass it with the SHA256 of its `.deb`:
+
+```
+./stand.sh build --chrome 159.0.8154.112 --sha256 41145cd1...
+```
+
+Google Chrome for Linux is amd64 only, so the image is amd64. On an arm64 host
+Docker runs it under emulation.
+
+Rebuild the image after you change any file under `container/`,
+`cmd/wirediff/`, or `../internal/wire/`. Those files are copied into the image,
+so edits on the host do not reach a running container until you rebuild.
 
 ## Record a capture
 
@@ -64,8 +74,9 @@ port, set the `HC_STAND_WEB_PORT` environment variable.
 | `--role NAME:PATH` | Add a role that runs the binary at PATH. Repeatable. |
 | `--role-args NAME:ARGS` | Command-line arguments for a role. Repeatable. |
 | `--file PATH` | Copy a file into the container at `/stand/files/<basename>`. Repeatable. Use it for cookie files and other inputs. |
-| `--browser-flags FLAGS` | Extra command-line flags for Chromium. |
+| `--browser-flags FLAGS` | Extra command-line flags for Chrome. |
 | `--keep-profile` | Reuse the browser profile from the previous run instead of deleting it. |
+| `--component-update` | Let Chrome fetch its components and a variations seed, as an installed Chrome does. By default the stand blocks both. |
 | `--no-browser` | Do not start the browser. Requires at least one `--role`. |
 
 ## Compare two captures
@@ -86,15 +97,27 @@ container and runs the analysis there.
 | `-a TARGET` | Compare this target from the first role. Use with `-b`. |
 | `-b TARGET` | Compare this target from the second role. Use with `-a`. |
 | `-client-only` | Ignore server hellos. Defaults to `true`. |
+| `-fingerprint FILE` | Write the `browser` roles' hellos to FILE instead of comparing. |
 
 Without `-a` and `-b`, the tool compares every target that both roles reached.
 
 ### Fields the comparison covers
 
-JA4, record version, hello version, session ID length, cipher count, cipher
-order, extension count, extension set, extension order, supported versions,
-supported groups, key share, signature algorithms, ALPN, point formats,
-compression, and `use_srtp`.
+JA4, JA4 without the signature algorithm GREASE, record version, hello version,
+session ID length, cipher count, cipher order, extension count, extension set,
+extension order, supported versions, supported groups, key share, signature
+algorithms, ALPN, point formats, compression, `use_srtp`, the bodies of the
+extensions without per-connection values, the QUIC transport parameters, and the
+version_information layouts.
+
+Every field compares the distinct values over all handshakes of each role and
+prints those only one role has. JA4 and the extension order change on every
+Chrome connection, so they show the first handshake and the stability verdicts
+below judge them.
+
+Chrome 152 and later lead the signature algorithms with GREASE
+(kTlsGreaseSigalgs), and JA4 hashes them as sent, as tshark does, so Chrome's
+own JA4 changes on every connection.
 
 The comparison also reports whether the extension order and the cipher order
 stay the same across the handshakes in a capture. Chrome shuffles its extensions
@@ -103,9 +126,23 @@ tool reports `shuffled`, `stable`, or `unknown` when there is only one
 handshake to compare.
 
 **Note:** GREASE values are random on every connection and appear in the cipher
-list, the extension list, `supported_versions`, `supported_groups`, and
-`key_share`. The tool removes them before comparing. Without this, two captures
-from the same browser would report differences.
+list, the extension list, `supported_versions`, `supported_groups`,
+`key_share`, the signature algorithms and the QUIC transport parameters. The
+tool removes or masks them before comparing. Without this, two captures from the
+same browser would report differences.
+
+### Fingerprint fixtures
+
+```
+go run ./cmd/wirediff -fingerprint ../testdata/chromecapture/<version>.json captures/<capture>...
+```
+
+merges the `browser` roles of captures of one Chrome build and writes their
+distinct hellos per transport, apart for fresh and resumed connections, with
+per-connection values masked. It fails without a fresh TCP, a resumed TCP or a
+fresh QUIC hello; a single page load rarely resumes over TCP, so add a capture
+that does. The library's capture tests read it. See
+[update-deps/README.md](../update-deps/README.md#chromesource).
 
 ### HTTP
 
@@ -137,7 +174,7 @@ Each capture directory contains the following files for every role:
 | `<role>.loopback.tcpdump.log` | Standard error of the loopback tcpdump. |
 
 The directory also contains `manifest.json`, which records the capture time, the
-versions of Chromium, tshark, and tcpdump, the kernel version, and the address
+versions of Chrome, tshark, and tcpdump, the kernel version, and the address
 and command line of every role.
 
 **Caution:** Capture files contain session cookies and TLS keys for every site
@@ -156,7 +193,7 @@ its capture. You do not need to filter the capture by address or port to tell
 roles apart.
 
 Role names are arbitrary, except for `browser`, which the stand uses for the
-Chromium role. To use that name for your own binary, pass `--no-browser`.
+Chrome role. To use that name for your own binary, pass `--no-browser`.
 
 ## What the image pins
 
@@ -164,7 +201,7 @@ Chromium role. To use that name for your own binary, pass `--no-browser`.
 | --- | --- |
 | Base image | `debian@sha256:3a39a059...` (trixie) |
 | Package snapshot | `20260821T000000Z` |
-| Chromium | `151.0.7922.169-1~deb13u1` |
+| Google Chrome | `google-chrome-stable 159.0.8154.112-1`, amd64 |
 | tshark | 4.4.16 |
 | Go toolchain for `wirediff` | `golang@sha256:1d414b03...` |
 
@@ -177,14 +214,16 @@ the `ja4` field.
 | --- | --- |
 | `stand.sh` | Host script. The only file that calls Docker. |
 | `container/capture.sh` | Creates the namespaces, runs the roles, writes the manifest. |
-| `container/chromium.sh` | Starts Chromium for the `browser` role. |
+| `container/chrome.sh` | Starts Chrome for the `browser` role. |
 | `container/display.sh` | Starts the VNC server and the web client. Runs in the main namespace. |
 | `cmd/wirediff` | Analysis tool. |
-| `internal/wire` | Handshake parser. |
+| `cmd/httpprobe` | Library probe: document requests over TCP and HTTP/3 handshakes. |
+| `../internal/wire` | Handshake parser, shared with the library's capture tests. |
 
-`cmd/wirediff` and `internal/wire` form a separate Go module with its own
-`go.mod`, so that the packet-capture dependencies do not become dependencies of
-the `headlessclient` library.
+The stand is a separate Go module, so that gopacket does not become a dependency
+of the library. The parser needs only the standard library, x/net and x/crypto,
+so it lives in the library's `internal/wire`. The image is built from the
+repository root, and `../.dockerignore` limits the context to what it needs.
 
 `internal/wire` is a copy of the parser from the `dowe` project, with server
 name, `supported_versions`, `key_share`, and JA4 support added.
@@ -205,7 +244,7 @@ recreate it when only the container's run options change.
 
 ### A capture contains traffic you did not expect
 
-Chromium contacts Google services even with `--disable-background-networking`.
+Chrome contacts Google services even with `--disable-background-networking`.
 You will see requests to hosts such as `accounts.google.com` and
 `update.googleapis.com` in the browser capture. This traffic is harmless because
 each role is isolated, but you should scope the analysis with `-sni`.
@@ -213,7 +252,7 @@ each role is isolated, but you should scope the analysis with `-sni`.
 ### A role's pcap is empty
 
 Check `<role>.tcpdump.log` and `<role>.stdout.log`. A common cause is a command
-that failed to start. The image contains `python3` and Chromium but does not
+that failed to start. The image contains `python3` and Chrome but does not
 contain `curl`.
 
 ### Traffic between two processes in one role is missing

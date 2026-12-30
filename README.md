@@ -18,7 +18,7 @@ with the Chrome equivalents.
 ## Status
 
 The library is in development. The API is unstable and changes without notice.
-One profile is available: Chrome 151 on Windows.
+One profile is available: Chrome 159 on Windows.
 
 ## Installation
 
@@ -45,8 +45,9 @@ The package is named `headless`.
 
 ## What it covers
 
-- TLS: Chrome ClientHello through utls, post-quantum signature algorithms,
-  session resumption with the pre_shared_key extension.
+- TLS: Chrome ClientHello through utls, post-quantum signature algorithms with
+  a leading GREASE value, the trust_anchors extension, session resumption with
+  the pre_shared_key extension.
 - HTTP/1.1 and HTTP/2: header order per request destination, Chrome SETTINGS and
   window sizes, pseudo-header order, the RFC 9218 priority header, a connection
   pool with Chrome's per-host limit and idle timeout.
@@ -143,12 +144,13 @@ conn, err := headless.ChromeWindows.DialQUIC(ctx, address, headless.QUICOptions{
 })
 ```
 
-`QUICOptions` has eight fields. `Transport` selects the ClientHello and is
+`QUICOptions` has seven fields. `Transport` selects the ClientHello and is
 described below. `ServerName` sets the SNI value and defaults to the host part
 of `address`. `ALPN` sets the ALPN list and defaults to `h3`.
-`InsecureSkipVerify` disables certificate verification. `EnableDatagrams`
-enables RFC 9221 datagrams. `KeepAlivePeriod` and `MaxIdleTimeout` set the
-matching QUIC timers. `KeyLogWriter` receives the QUIC session keys.
+`InsecureSkipVerify` disables certificate verification. `KeepAlivePeriod` and
+`MaxIdleTimeout` set the matching QUIC timers. `KeyLogWriter` receives the QUIC
+session keys. RFC 9221 datagrams are always on, because quiche advertises
+max_datagram_frame_size on every connection.
 
 `QUICConfig` returns the TLS config and the QUIC config without dialing. Use it
 when the caller builds its own transport.
@@ -160,17 +162,16 @@ send. A server sees a different fingerprint for each.
 WebTransport session. Chrome's WebTransport client creates its own crypto
 config and does not pass it to the code that configures the HTTP/3 session
 pool. The handshake therefore uses BoringSSL defaults: no ECH extension, no
-post-quantum group, and BoringSSL's default signature algorithm list.
+trust anchors, and BoringSSL's default groups and signature algorithms.
 
 `QUICHTTP3` matches the handshake Chrome sends for an HTTP/3 request. It adds
-the values that the HTTP/3 session pool sets: ECH GREASE, the X25519MLKEM768
-group, and the google_connection_options transport parameter.
+the values that the HTTP/3 session pool sets: ECH GREASE, the trust anchor IDs,
+the groups and key shares of Chrome's own table, and the
+google_connection_options transport parameter.
 
-The supported group list comes from the BoringSSL default for the Chrome
-version in `measuredChromeMajorVersion`. That default changed between the
-BoringSSL revisions pinned by Chromium 151 and 153. When you change
-`measuredChromeMajorVersion`, read `ssl/ssl_key_share.cc` at the pinned
-revision and update `boringSSLMLKEMDefaultChromeMajorVersion`.
+WebTransport takes BoringSSL's default groups and key shares, HTTP/3 takes
+Chrome's group table, the one TCP uses. The source tests compare both hellos
+with the snapshot.
 
 `WebTransportConnectHeader` returns the header block for the extended CONNECT
 request that opens a WebTransport session. It carries Chrome's pseudo-header
@@ -272,11 +273,34 @@ derived from the blink-to-net priority chain, so they cover request destinations
 that were never captured.
 
 The TLS ClientHello starts from the utls Chrome 133 parrot, the newest Chrome
-parrot utls ships. Chrome 151 sends three signature algorithms that the parrot
-does not, `0x0904`, `0x0905` and `0x0906`, so the library prepends them. The
-rest of the ClientHello needs no patch. Against a Chrome 151 capture the
-extension set, the groups and the cipher list match, and the JA4 fingerprints
-are equal.
+parrot in a utls release. Chrome 159 leads its signature algorithms with a GREASE
+value and the ML-DSA schemes `0x0904`, `0x0905` and `0x0906`, and sends the
+trust_anchors extension (`0xca34`) with the sorted IDs of its compiled-in root
+store. The library adds both, draws the GREASE value per connection as BoringSSL
+does, and permutes trust_anchors with the other extensions. Chrome replaces the
+list when its root store component is newer than the compiled one; component
+1868, current on 2026-12-29, carries the same version 45 and the same 28 IDs.
+
+Fifteen of those IDs name intermediates, such as Google's WR2. A server that
+matches one sends the leaf alone, as Google does over QUIC. The library keeps
+the certificates behind the IDs in `trustanchors.pem` and verifies with them as
+intermediates, so trust still ends at a root the system holds.
+
+### Chromium source snapshots
+
+`internal/cmd/chromesource` reads the Chromium, BoringSSL and quiche files that
+produce each value, at a release tag and the revisions its DEPS pins. It writes
+`testdata/chromesource/<version>.json`, and the root tests compare the library
+against the snapshot of `measuredChromeMajorVersion`. See
+[update-deps/README.md](update-deps/README.md#chromesource).
+
+### Capture fixtures
+
+`wirediff -fingerprint` writes the distinct hellos of stand captures of official
+Chrome to `testdata/chromecapture/<version>.json`, per transport and apart for
+fresh and resumed connections, with per-connection values masked. The root tests
+build the library's fresh and resumed TCP hellos and its HTTP/3 hellos on the
+wire and compare them with it.
 
 libwebrtc calls `SSL_CTX_set_permute_extensions` on its SSL context. BoringSSL
 then permutes the extension table when it builds a ClientHello, and does not
@@ -302,6 +326,12 @@ go test ./...
 
 The tests check the values the library produces.
 
+- The source tests compare the Accept header, the brand tables, the TLS
+  signature algorithms, groups, key shares and trust anchors, the QUIC groups,
+  and the state of every feature and feature param read in the code the manifest
+  covers with the Chromium source snapshot.
+- The capture tests compare the fresh and resumed TCP hellos and the HTTP/3
+  hellos the library sends with captures of official Chrome.
 - The client hint tests reproduce Chromium's brand generator across versions.
 - The header tests check the order and the values for each request destination.
 - The DTLS tests run the ClientHello hook over a pion ClientHello and read back
@@ -330,6 +360,26 @@ The following gaps are scheduled. Gaps that will not be addressed are under
 - sec-ch-ua-platform is the only client hint value that was not read from
   Chromium source. The code branch that produces it is confirmed. The Windows
   spelling is not confirmed.
+- HTTP/2 HEADERS frames carry no priority. Chrome sets exclusive and a weight
+  from the request priority.
+- Accept-CH that a server delivers in ALPS is ignored, so no high-entropy
+  client hints follow. On Google hosts Chrome also sends x-browser-channel,
+  x-browser-year, x-browser-validation and x-browser-copyright.
+- An HTTP_1_1_REQUIRED error reaches the caller. Chrome marks the host and
+  retries on a connection that offers only http/1.1 and no ALPS
+  (http_server_properties.cc, MaybeForceHTTP11).
+
+### QUIC
+
+- No session resumption, so no pre_shared_key or early_data.
+- No initial_round_trip_time (0x3127). Chrome sends it with a cached RTT for the
+  server, on 2G or 3G connections, or when the QUIC field trial sets
+  initial_rtt_for_handshake_milliseconds (quic_session_pool.cc,
+  ConfigureInitialRttEstimate).
+- No ECCP connection option. Chrome's search engine preconnect, on by default
+  (kSearchEnginePreconnect2), opens QUIC to the default search engine with
+  google_connection_options ORIGECCP (search_engine_preconnector.cc,
+  GetConnectionKeepAliveConfig).
 
 ### WebRTC
 

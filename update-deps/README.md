@@ -161,6 +161,59 @@ Steps:
 4. Apply websocket-chrome-handshake.patch.
 5. Build websocket.
 
+## chromesource
+
+    go run ./internal/cmd/chromesource snapshot VERSION
+    go run ./internal/cmd/chromesource diff OLD NEW
+    go run ./internal/cmd/chromesource trustanchors VERSION trustanchors.pem
+
+The tool reads the Chromium, BoringSSL and quiche files listed in
+internal/chromesource/manifest.go. Chromium files come from the release tag,
+the others from the revisions its DEPS pins.
+
+The working directory is `../chromium-sources`, one subdirectory per version,
+laid out like a Chromium checkout. Set `CHROMIUM_SOURCES` to use another one.
+`snapshot` fetches the missing files from googlesource. With `-offline` it reads
+only local files, which is how it reads a full checkout such as a trunk build.
+
+`snapshot` writes `chromium-sources/VERSION/snapshot.json` and
+`testdata/chromesource/VERSION.json`. Commit the second one. The root tests load
+the snapshot whose major version equals `measuredChromeMajorVersion`.
+
+`trustanchors` writes the certificates behind the trust anchor IDs, matched by
+SHA-256 against the root store's PEM files, with each ID in a header. The
+library embeds the file and builds both the extension and the verifier from it.
+
+A manifest entry either extracts a value, such as a constant, an array, a
+feature default or the trust anchor IDs, or watches a function or a file by
+hash. The snapshot also lists the features and feature params read in the code
+each entry covers, under `features.read` and `params.read`, and what each
+watched entry sets on the TLS config types and the calls it hands one to, under
+`config.sets` and `config.handoffs`. An extraction that finds nothing is
+recorded as missing. `diff` prints changed values, feature flips, and a unified diff for every
+watched region that changed.
+
+To move the profile to a new Chrome:
+
+1. Run `snapshot` for the new version and `diff` against the current one.
+2. Review every change in the diff, including the watched regions, which no test
+   checks.
+3. Run `trustanchors` for the new version.
+4. Build the stand with that Chrome, capture it, and write the fixture with
+   `wirediff -fingerprint` (see stand/README.md).
+5. Set `measuredChromeMajorVersion` and remove the old snapshot and fixture from
+   testdata.
+6. Fix the library until `go test ./...` passes. A feature or feature param read
+   in the code the manifest covers that `chromeFeatureStates` or
+   `chromeFeatureParams` does not list, a changed default, a config field the
+   hello code reads that `chromeConfigReads` does not list or that its listed
+   entries no longer set, a call handed a config that `chromeConfigHandoffs`
+   does not list, or a lost anchor fails a test until it is handled.
+
+The values are only as good as the manifest. A value that is chosen at run time,
+such as a feature-gated branch or a Finch override, needs its own entry and
+test logic. kVerifyPrefsWithMlDsa in Chrome 151 is an example.
+
 ## internal/chromehttp1
 
 This package is not vendored. It has no upstream and no script. Edit it

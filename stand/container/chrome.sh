@@ -2,13 +2,14 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: chromium.sh --display DISPLAY --url URL [--keep-profile] [-- chromium flags...]" >&2
+  echo "usage: chrome.sh --display DISPLAY --url URL [--keep-profile] [--component-update] [-- chrome flags...]" >&2
   exit 1
 }
 
 display=
 url=
 keep=0
+offline_flags=(--disable-background-networking --disable-component-update)
 profile=/stand/profiles/browser
 
 while [ $# -gt 0 ]; do
@@ -16,6 +17,7 @@ while [ $# -gt 0 ]; do
     --display) display=$2; shift 2 ;;
     --url) url=$2; shift 2 ;;
     --keep-profile) keep=1; shift ;;
+    --component-update) offline_flags=(--component-updater=fast-update); shift ;;
     --) shift; break ;;
     *) usage ;;
   esac
@@ -28,11 +30,10 @@ if [ "$keep" -eq 0 ]; then
 fi
 mkdir -p "$profile"
 
-exec env DISPLAY="$display" chromium \
+exec env DISPLAY="$display" google-chrome \
   --no-sandbox --test-type --disable-gpu --disable-dev-shm-usage --disable-infobars \
   --no-first-run --no-default-browser-check --disable-search-engine-choice-screen \
-  --disable-background-networking \
-  --disable-component-update \
+  "${offline_flags[@]}" \
   --disable-domain-reliability \
   --disable-client-side-phishing-detection \
   --disable-breakpad \

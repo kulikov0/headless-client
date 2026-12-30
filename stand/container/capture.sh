@@ -106,11 +106,11 @@ done
 
 jq -n \
   --arg capturedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  --arg chromium "$(chromium --version)" \
-  --arg chromiumPackage "$(dpkg-query -W -f='${Version}' chromium)" \
+  --arg browser "$(google-chrome --version)" \
+  --arg browserPackage "$(dpkg-query -W -f='${Package} ${Version}' google-chrome-stable)" \
   --arg tshark "$(tshark --version | head -1)" \
   --arg tcpdump "$(tcpdump --version 2>&1 | head -1)" \
   --arg kernel "$(uname -sr)" \
   --argjson roles "$roles_json" \
-  '{$capturedAt, $chromium, $chromiumPackage, $tshark, $tcpdump, $kernel, $roles}' \
+  '{$capturedAt, $browser, $browserPackage, $tshark, $tcpdump, $kernel, $roles}' \
   > "$out/manifest.json"

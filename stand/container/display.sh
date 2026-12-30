@@ -25,7 +25,7 @@ websockify --web=/usr/share/novnc "$web_port" "localhost:$vnc_port" >/stand/webs
 while sleep 0.4; do
   geometry=$(DISPLAY="$display" xdotool getdisplaygeometry 2>/dev/null) || continue
   [ -n "$geometry" ] || continue
-  window=$(DISPLAY="$display" xdotool search --onlyvisible --class '[Cc]hromium' 2>/dev/null | head -1) || continue
+  window=$(DISPLAY="$display" xdotool search --onlyvisible --class '[Cc]hromium|[Gg]oogle-chrome' 2>/dev/null | head -1) || continue
   if [ -n "$window" ]; then
     DISPLAY="$display" xdotool windowmove "$window" 0 0 \
       windowsize "$window" "${geometry% *}" "${geometry#* }" 2>/dev/null || true
