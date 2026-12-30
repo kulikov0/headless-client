@@ -203,7 +203,7 @@ Chrome role. To use that name for your own binary, pass `--no-browser`.
 | Package snapshot | `20260821T000000Z` |
 | Google Chrome | `google-chrome-stable 159.0.8154.112-1`, amd64 |
 | tshark | 4.4.16 |
-| Go toolchain for `wirediff` | `golang@sha256:1d414b03...` |
+| Go toolchain for `wirediff` | `golang@sha256:32e41162...` (1.26.12) |
 
 tshark 4.4.16 comes from trixie because the version in bookworm does not support
 the `ja4` field.

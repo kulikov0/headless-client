@@ -2,8 +2,10 @@ module github.com/kulikov0/headless-client/stand
 
 go 1.26.1
 
+toolchain go1.26.12
+
 require (
-	github.com/gopacket/gopacket v1.4.0
+	github.com/gopacket/gopacket v1.8.1
 	github.com/kulikov0/headless-client v0.0.0-00010101000000-000000000000
 	golang.org/x/net v0.65.0
 )

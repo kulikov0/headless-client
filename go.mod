@@ -2,6 +2,8 @@ module github.com/kulikov0/headless-client
 
 go 1.26.1
 
+toolchain go1.26.12
+
 require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/klauspost/compress v1.21.0
