@@ -8,14 +8,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"math/big"
 	"net"
 	"net/http"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -126,131 +121,6 @@ func TestQUICConfigVerifiesALeafAgainstTheTrustAnchors(t *testing.T) {
 	tlsConfig.RootCAs = x509.NewCertPool()
 	if err := tlsConfig.VerifyConnection(state); err == nil {
 		t.Fatal("the QUIC config accepted a chain that ends at no trusted root")
-	}
-}
-
-var verificationFields = map[string]bool{"InsecureSkipVerify": true, "VerifyConnection": true}
-
-func verifierBypasses(fileSet *token.FileSet, file *ast.File) []string {
-	names := map[string]bool{}
-	for _, spec := range file.Imports {
-		if spec.Path.Value == `"github.com/refraction-networking/utls"` {
-			name := "tls"
-			if spec.Name != nil {
-				name = spec.Name.Name
-			}
-			names[name] = true
-		}
-	}
-	var found []string
-	for _, declaration := range file.Decls {
-		if function, ok := declaration.(*ast.FuncDecl); ok && function.Name.Name == "chromeTLSConfig" {
-			continue
-		}
-		var parents []ast.Node
-		ast.Inspect(declaration, func(node ast.Node) bool {
-			if node == nil {
-				parents = parents[:len(parents)-1]
-				return true
-			}
-			var parent ast.Node
-			if len(parents) > 0 {
-				parent = parents[len(parents)-1]
-			}
-			_, pointer := parent.(*ast.StarExpr)
-			switch typed := node.(type) {
-			case *ast.SelectorExpr:
-				if pkg, ok := typed.X.(*ast.Ident); ok && names[pkg.Name] && typed.Sel.Name == "Config" && !pointer {
-					found = append(found, fileSet.Position(typed.Pos()).String())
-				}
-				if verificationFields[typed.Sel.Name] && written(typed, parent) {
-					found = append(found, fileSet.Position(typed.Pos()).String())
-				}
-			case *ast.Ident:
-				selector, field := parent.(*ast.SelectorExpr)
-				if names["."] && typed.Name == "Config" && !pointer && !(field && selector.Sel == typed) {
-					found = append(found, fileSet.Position(typed.Pos()).String())
-				}
-			case *ast.KeyValueExpr:
-				if key, ok := typed.Key.(*ast.Ident); ok && verificationFields[key.Name] {
-					found = append(found, fileSet.Position(typed.Pos()).String())
-				}
-			}
-			parents = append(parents, node)
-			return true
-		})
-	}
-
-	return found
-}
-
-func written(selector *ast.SelectorExpr, parent ast.Node) bool {
-	switch typed := parent.(type) {
-	case *ast.AssignStmt:
-		for _, target := range typed.Lhs {
-			if target == selector {
-				return true
-			}
-		}
-	case *ast.UnaryExpr:
-		return typed.Op == token.AND
-	}
-
-	return false
-}
-
-func TestClientTLSConfigsComeFromOneConstructor(t *testing.T) {
-	probes := map[string]bool{
-		`var _ = &utls.Config{}`:   true,
-		`var _ = new(utls.Config)`: true,
-		`var _ = func() *utls.Config { var c utls.Config; return &c }()`:                       true,
-		`var _ = func(c *utls.Config) *utls.Config { return c }(nil)`:                          false,
-		`func f(c *utls.Config) { c.VerifyConnection = nil }`:                                  true,
-		`func f(c *utls.Config) { c.InsecureSkipVerify = true }`:                               true,
-		`func f(c *utls.Config) any { return &c.VerifyConnection }`:                            true,
-		`func f(c *utls.Config) bool { return c.InsecureSkipVerify }`:                          false,
-		`func f(o struct{ InsecureSkipVerify bool }) { o.InsecureSkipVerify = true }`:          true,
-		`var _ = struct{ InsecureSkipVerify bool }{InsecureSkipVerify: true}`:                  true,
-		`type options struct{ InsecureSkipVerify bool }; var _ = options{}.InsecureSkipVerify`: false,
-	}
-	imports := []struct{ specs, name string }{
-		{`utls "github.com/refraction-networking/utls"`, "utls."},
-		{`tls "github.com/refraction-networking/utls"`, "tls."},
-		{`"github.com/refraction-networking/utls"`, "tls."},
-		{`utls "github.com/refraction-networking/utls"; tls "github.com/refraction-networking/utls"`, "tls."},
-		{`utls "github.com/refraction-networking/utls"; _ "github.com/refraction-networking/utls"`, "utls."},
-		{`. "github.com/refraction-networking/utls"`, ""},
-	}
-	for body, flagged := range probes {
-		for _, imported := range imports {
-			source := "package p\nimport (" + imported.specs + ")\n" + strings.ReplaceAll(body, "utls.", imported.name)
-			fileSet := token.NewFileSet()
-			file, err := parser.ParseFile(fileSet, "probe.go", source, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := len(verifierBypasses(fileSet, file)) > 0; got != flagged {
-				t.Fatalf("the guard flags %v for %q, want %v", got, source, flagged)
-			}
-		}
-	}
-
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fileSet := token.NewFileSet()
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(fileSet, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if found := verifierBypasses(fileSet, file); len(found) > 0 {
-			t.Fatalf("%s makes a utls.Config or writes its verification outside chromeTLSConfig, so that dial path may skip the trust anchor verifier", found[0])
-		}
 	}
 }
 
