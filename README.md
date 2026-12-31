@@ -300,8 +300,8 @@ against the snapshot of `measuredChromeMajorVersion`. See
 `wirediff -fingerprint` writes the distinct hellos of stand captures of official
 Chrome to `testdata/chromecapture/<version>.json`, per transport and apart for
 fresh and resumed connections, with per-connection values masked. The root tests
-build the library's fresh and resumed TCP hellos and its HTTP/3 hellos on the
-wire and compare them with it.
+build the library's fresh and resumed TCP hellos and its HTTP/3 and WebTransport
+hellos on the wire and compare them with it.
 
 libwebrtc calls `SSL_CTX_set_permute_extensions` on its SSL context. BoringSSL
 then permutes the extension table when it builds a ClientHello, and does not
@@ -331,8 +331,8 @@ The tests check the values the library produces.
   signature algorithms, groups, key shares and trust anchors, the QUIC groups,
   and the state of every feature and feature param read in the code the manifest
   covers with the Chromium source snapshot.
-- The capture tests compare the fresh and resumed TCP hellos and the HTTP/3
-  hellos the library sends with captures of official Chrome.
+- The capture tests compare the fresh and resumed TCP hellos and the HTTP/3 and
+  WebTransport hellos the library sends with captures of official Chrome.
 - The client hint tests reproduce Chromium's brand generator across versions.
 - The header tests check the order and the values for each request destination.
 - The DTLS tests run the ClientHello hook over a pion ClientHello and read back

@@ -1,0 +1,28 @@
+<!doctype html>
+<title>webtransport</title>
+<pre id="log"></pre>
+<script>
+// The whole query is the URL, so its own query and & reach the server intact.
+const url = location.search.slice(1);
+const log = message => { document.getElementById('log').textContent += message + '\n'; };
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+(async () => {
+  if (!url) {
+    log('open this page with ?https://HOST:PORT/PATH');
+    return;
+  }
+  // 16 sessions miss one of the two GREASE positions in version_information with odds of 3e-5.
+  for (let i = 0; i < 16; i++) {
+    try {
+      const transport = new WebTransport(url);
+      await transport.ready;
+      log(`session ${i} ready`);
+      transport.close();
+    } catch (error) {
+      log(`session ${i} error ${error}`);
+    }
+    await sleep(1000);
+  }
+  log('done');
+})();
+</script>

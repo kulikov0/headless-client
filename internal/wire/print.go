@@ -249,19 +249,20 @@ func sortedKeys(values map[string]string) []string {
 // one build, written by wirediff -fingerprint and read by the library's capture
 // tests.
 type CaptureFixture struct {
-	Browser  string      `json:"browser"`
-	Captures []string    `json:"captures"`
-	TLS      HelloPrints `json:"tls"`
-	QUIC     HelloPrints `json:"quic"`
+	Browser      string      `json:"browser"`
+	Captures     []string    `json:"captures"`
+	TLS          HelloPrints `json:"tls"`
+	QUIC         HelloPrints `json:"quic"`
+	WebTransport HelloPrints `json:"webtransport"`
 }
 
 // HelloPrints holds one transport's prints, apart for fresh and resumed
 // connections, and the sets of the values Print keeps apart.
 type HelloPrints struct {
 	Fresh             []Print  `json:"fresh"`
-	Resumed           []Print  `json:"resumed"`
+	Resumed           []Print  `json:"resumed,omitempty"`
 	VersionLayouts    []string `json:"versionLayouts,omitempty"`
-	ECHPayloadLengths []int    `json:"echPayloadLengths"`
+	ECHPayloadLengths []int    `json:"echPayloadLengths,omitempty"`
 }
 
 // Add files a hello's print under its variant and its per-connection values

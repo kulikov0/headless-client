@@ -98,6 +98,7 @@ container and runs the analysis there.
 | `-b TARGET` | Compare this target from the second role. Use with `-a`. |
 | `-client-only` | Ignore server hellos. Defaults to `true`. |
 | `-fingerprint FILE` | Write the `browser` roles' hellos to FILE instead of comparing. |
+| `-webtransport HOST` | With `-fingerprint`, file the QUIC hellos to HOST as WebTransport. |
 
 Without `-a` and `-b`, the tool compares every target that both roles reached.
 
@@ -134,15 +135,25 @@ same browser would report differences.
 ### Fingerprint fixtures
 
 ```
-go run ./cmd/wirediff -fingerprint ../testdata/chromecapture/<version>.json captures/<capture>...
+go run ./cmd/wirediff -fingerprint ../testdata/chromecapture/<version>.json \
+    -webtransport HOST captures/<capture>...
 ```
 
 merges the `browser` roles of captures of one Chrome build and writes their
 distinct hellos per transport, apart for fresh and resumed connections, with
-per-connection values masked. It fails without a fresh TCP, a resumed TCP or a
-fresh QUIC hello; a single page load rarely resumes over TCP, so add a capture
-that does. The library's capture tests read it. See
+per-connection values masked. It fails without a fresh TCP, a resumed TCP, a
+fresh QUIC or a fresh WebTransport hello; a single page load rarely resumes over
+TCP, so add a capture that does. The library's capture tests read it. See
 [update-deps/README.md](../update-deps/README.md#chromesource).
+
+`webtransport.html` opens 16 sessions to the URL in its query, which can be any
+public WebTransport server:
+
+```
+./stand.sh run --secs 60 --file webtransport.html \
+    --url 'file:///stand/files/webtransport.html?https://HOST:PORT/PATH' \
+    --out ./captures/<capture>
+```
 
 ### HTTP
 
@@ -216,6 +227,7 @@ the `ja4` field.
 | `container/capture.sh` | Creates the namespaces, runs the roles, writes the manifest. |
 | `container/chrome.sh` | Starts Chrome for the `browser` role. |
 | `container/display.sh` | Starts the VNC server and the web client. Runs in the main namespace. |
+| `webtransport.html` | Page that opens WebTransport sessions for the fingerprint fixture. |
 | `cmd/wirediff` | Analysis tool. |
 | `cmd/httpprobe` | Library probe: document requests over TCP and HTTP/3 handshakes. |
 | `../internal/wire` | Handshake parser, shared with the library's capture tests. |

@@ -2,7 +2,8 @@
   "browser": "Google Chrome 159.0.8154.112",
   "captures": [
     "chrome159-google-fixed",
-    "chrome159-components-b"
+    "chrome159-components-b",
+    "chrome159-webtransport"
   ],
   "tls": {
     "fresh": [
@@ -638,6 +639,89 @@
       176,
       208,
       240
+    ]
+  },
+  "webtransport": {
+    "fresh": [
+      {
+        "recordVersion": "0301",
+        "helloVersion": "0303",
+        "sessionIdLen": 0,
+        "compressionMethods": "00",
+        "greaseExtensions": 0,
+        "cipherSuites": [
+          "1301",
+          "1302",
+          "1303"
+        ],
+        "extensions": [
+          "0000",
+          "000a",
+          "000d",
+          "0010",
+          "001b",
+          "002b",
+          "002d",
+          "0033",
+          "0039",
+          "44cd"
+        ],
+        "edges": [
+          "*",
+          "*"
+        ],
+        "bodies": {
+          "0010": "0003026833",
+          "001b": "020002",
+          "002d": "0101",
+          "44cd": "0003026833"
+        },
+        "signatureAlgorithms": [
+          "0403",
+          "0804",
+          "0401",
+          "0503",
+          "0805",
+          "0501",
+          "0806",
+          "0601",
+          "0201"
+        ],
+        "supportedGroups": [
+          "11ec",
+          "001d",
+          "0017",
+          "0018"
+        ],
+        "supportedVersions": [
+          "0304"
+        ],
+        "keyShares": [
+          "11ec/1216",
+          "001d/32"
+        ],
+        "alpn": [
+          "h3"
+        ],
+        "transportParameters": {
+          "0001": "80007530",
+          "0003": "45c0",
+          "0004": "80f00000",
+          "0005": "80600000",
+          "0006": "80600000",
+          "0007": "80600000",
+          "0008": "4064",
+          "0009": "4067",
+          "000f": "",
+          "0011": "present",
+          "0020": "80010000",
+          "grease": "1"
+        }
+      }
+    ],
+    "versionLayouts": [
+      "00000001|00000001,G",
+      "00000001|G,00000001"
     ]
   }
 }

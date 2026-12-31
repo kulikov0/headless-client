@@ -128,6 +128,7 @@ func main() {
 	targetB := flag.String("b", "", "diff this target of the second role against -a")
 	clientOnly := flag.Bool("client-only", true, "ignore server hellos")
 	fingerprint := flag.String("fingerprint", "", "write the distinct hello prints of the browser role to this JSON file")
+	webTransport := flag.String("webtransport", "", "with -fingerprint, file the quic hellos to this host as WebTransport")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: wirediff [-sni HOST] <pcap|capture-dir>...")
 		fmt.Fprintln(os.Stderr, "one capture prints a summary, two capture roles print a summary and a diff")
@@ -158,7 +159,7 @@ func main() {
 	}
 
 	if *fingerprint != "" {
-		if err := writeFingerprint(*fingerprint, roles, *sni); err != nil {
+		if err := writeFingerprint(*fingerprint, roles, *sni, *webTransport); err != nil {
 			fail("%v", err)
 		}
 		return
@@ -223,7 +224,7 @@ func main() {
 
 // writeFingerprint merges the browser roles of the given captures, which must
 // come from one build, and fails without a hello the capture tests compare.
-func writeFingerprint(path string, roles []*roleCapture, sni string) error {
+func writeFingerprint(path string, roles []*roleCapture, sni, webTransport string) error {
 	var fixture wire.CaptureFixture
 	for _, role := range roles {
 		if role.name != "browser" {
@@ -253,9 +254,12 @@ func writeFingerprint(path string, roles []*roleCapture, sni string) error {
 			if observed.hello.Kind != wire.HelloTLSClient || (sni != "" && !strings.Contains(observed.target, sni)) {
 				continue
 			}
-			if observed.transport == "quic" {
+			switch {
+			case observed.transport == "quic" && webTransport != "" && observed.target == webTransport:
+				fixture.WebTransport.Add(observed.hello.Print())
+			case observed.transport == "quic":
 				fixture.QUIC.Add(observed.hello.Print())
-			} else {
+			default:
 				fixture.TLS.Add(observed.hello.Print())
 			}
 		}
@@ -266,9 +270,20 @@ func writeFingerprint(path string, roles []*roleCapture, sni string) error {
 	for _, required := range []struct {
 		name   string
 		prints []wire.Print
-	}{{"fresh tcp", fixture.TLS.Fresh}, {"resumed tcp", fixture.TLS.Resumed}, {"fresh quic", fixture.QUIC.Fresh}} {
+	}{
+		{"fresh tcp", fixture.TLS.Fresh}, {"resumed tcp", fixture.TLS.Resumed}, {"fresh quic", fixture.QUIC.Fresh},
+		{"fresh webtransport", fixture.WebTransport.Fresh},
+	} {
 		if len(required.prints) == 0 {
 			return fmt.Errorf("the browser role has no %s hello; add a capture that has one", required.name)
+		}
+	}
+	for _, section := range []struct {
+		name    string
+		layouts []string
+	}{{"quic", fixture.QUIC.VersionLayouts}, {"webtransport", fixture.WebTransport.VersionLayouts}} {
+		if !everyGREASEPosition(section.layouts) {
+			return fmt.Errorf("the %s hellos show version_information layouts %q, without the GREASE version at every position; capture more connections", section.name, section.layouts)
 		}
 	}
 	data, err := json.MarshalIndent(fixture, "", "  ")
@@ -277,6 +292,29 @@ func writeFingerprint(path string, roles []*roleCapture, sni string) error {
 	}
 
 	return os.WriteFile(path, append(data, '\n'), 0o644)
+}
+
+// everyGREASEPosition reports whether the layouts show the GREASE version at
+// each index of the other versions, where quiche puts it at random.
+func everyGREASEPosition(layouts []string) bool {
+	positions := map[int]map[int]bool{}
+	for _, layout := range layouts {
+		_, versions, _ := strings.Cut(layout, "|")
+		words := strings.Split(versions, ",")
+		if index := slices.Index(words, "G"); index >= 0 {
+			if positions[len(words)] == nil {
+				positions[len(words)] = map[int]bool{}
+			}
+			positions[len(words)][index] = true
+		}
+	}
+	for count, seen := range positions {
+		if len(seen) < count {
+			return false
+		}
+	}
+
+	return true
 }
 
 func fail(format string, arguments ...any) {

@@ -29,7 +29,7 @@ func measuredCapture(t *testing.T) wire.CaptureFixture {
 	t.Helper()
 	matches, err := filepath.Glob(filepath.Join("testdata", "chromecapture", measuredChromeVersion+".*.json"))
 	if err != nil || len(matches) != 1 {
-		t.Fatalf("want one capture fixture for chrome %s, found %v; run in stand/: go run ./cmd/wirediff -fingerprint ../testdata/chromecapture/<version>.json captures/<capture>...", measuredChromeVersion, matches)
+		t.Fatalf("want one capture fixture for chrome %s, found %v; run in stand/: go run ./cmd/wirediff -fingerprint ../testdata/chromecapture/<version>.json -webtransport HOST captures/<capture>...", measuredChromeVersion, matches)
 	}
 	data, err := os.ReadFile(matches[0])
 	if err != nil {
@@ -280,11 +280,14 @@ func TestECHGREASEPayloadLengthsFollowBoringSSL(t *testing.T) {
 	}
 }
 
-func TestHTTP3HelloMatchesTheChromeCapture(t *testing.T) {
-	capture := measuredCapture(t)
+func assertQUICHellosInCapture(t *testing.T, kind string, transport QUICTransport, capture wire.CaptureFixture, captured wire.HelloPrints) {
+	t.Helper()
+	if len(captured.Fresh) == 0 {
+		t.Fatalf("the fixture holds no %s hello of %s; write it again with wirediff -fingerprint (see stand/README.md)", kind, capture.Browser)
+	}
 	layouts := map[string]bool{}
-	for _, print := range libraryQUICPrints(t, QUICHTTP3, 24) {
-		assertPrintInCapture(t, "http3", capture, capture.QUIC.Fresh, print)
+	for _, print := range libraryQUICPrints(t, transport, 24) {
+		assertPrintInCapture(t, kind, capture, captured.Fresh, print)
 		layouts[print.VersionInformation] = true
 	}
 	got := make([]string, 0, len(layouts))
@@ -292,7 +295,17 @@ func TestHTTP3HelloMatchesTheChromeCapture(t *testing.T) {
 		got = append(got, layout)
 	}
 	slices.Sort(got)
-	if !slices.Equal(got, capture.QUIC.VersionLayouts) {
-		t.Fatalf("24 hellos carried version_information layouts %q, %s shows %q", got, capture.Browser, capture.QUIC.VersionLayouts)
+	if !slices.Equal(got, captured.VersionLayouts) {
+		t.Fatalf("24 %s hellos carried version_information layouts %q, %s shows %q", kind, got, capture.Browser, captured.VersionLayouts)
 	}
+}
+
+func TestHTTP3HelloMatchesTheChromeCapture(t *testing.T) {
+	capture := measuredCapture(t)
+	assertQUICHellosInCapture(t, "http3", QUICHTTP3, capture, capture.QUIC)
+}
+
+func TestWebTransportHelloMatchesTheChromeCapture(t *testing.T) {
+	capture := measuredCapture(t)
+	assertQUICHellosInCapture(t, "webtransport", QUICWebTransport, capture, capture.WebTransport)
 }
