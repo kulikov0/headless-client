@@ -406,6 +406,10 @@ The following gaps are scheduled. Gaps that will not be addressed are under
 - The profile reports Windows. The TCP and IP layers report the real host OS.
   Run the client on the operating system that the profile names. Profiles for
   other platforms are planned.
+- The cipher order and the ECH GREASE AEAD are always those of a CPU with AES
+  hardware, even on a phone. Chrome on a CPU without it puts ChaCha20 first
+  (ssl_cipher.cc, EVP_has_aes_hardware), so the planned mobile profiles must
+  follow the device.
 - The client sends no speculative traffic. Chrome preconnects, prefetches, and
   requests favicons and revocation lists. The planned fix is to replay a real
   page load, using the request destinations and priorities in this library.
