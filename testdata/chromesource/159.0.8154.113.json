@@ -2038,6 +2038,10 @@
     "features.read chrome/browser/component_updater/pki_metadata_component_installer.cc": [
       "kNonMtcTrustAnchorIDs"
     ],
+    "features.read chrome/browser/navigation_predictor/search_engine_preconnector.cc": [
+      "kPreconnectToSearch",
+      "kSearchEnginePreconnect2"
+    ],
     "features.read chrome/browser/ssl/ssl_config_service_manager.cc": [
       "kCryptographyComplianceCnsa",
       "kNonMtcTrustAnchorIDs",
@@ -2068,6 +2072,9 @@
     "features.read net/quic/dedicated_web_transport_http3_client.cc": [
       "kEnableWebTransportDraft07",
       "kWebTransportCongestionControl"
+    ],
+    "features.read net/quic/quic_chromium_client_session.cc": [
+      "kQuicEnablePortMigration"
     ],
     "features.read net/quic/quic_context.cc": [
       "kExtendQuicHandshakeTimeout"
@@ -2100,6 +2107,13 @@
       "kAddTLSServerHandshakePadding",
       "kTLSKeyExchangeECCPreferP384",
       "kTLSTrustAnchorIDs"
+    ],
+    "features.search_preconnect": [
+      "kAdjustPreconnectRetryInterval=DISABLED",
+      "kPreconnectFromKeyedService=ENABLED",
+      "kPreconnectToSearch=ENABLED",
+      "kRebindPreconnectReceivers=DISABLED",
+      "kResetConnectionFailureOnSessionUsed=DISABLED"
     ],
     "features.web_transport": [
       "kWebTransportCongestionControl=DISABLED"
@@ -2676,6 +2690,9 @@
       "ssl_client_session_cache",
       "transport_security_state"
     ],
+    "tls.ech_pref_default": [
+      "true"
+    ],
     "tls.groups": [
       "group_id=0x11ec SSL_GROUP_X25519_MLKEM768 send_key_share=true",
       "group_id=0x001d SSL_GROUP_X25519 send_key_share=true",
@@ -2872,6 +2889,11 @@
     "quic.network_session": "8f4058362bc50bf4",
     "quic.params": "68942619b898a633",
     "quic.search_preconnect": "ea89bbce5c8ba6ec",
+    "quic.search_preconnect2": "0828301446710b71",
+    "quic.search_preconnect_dse": "5f0345b073fa4808",
+    "quic.session_crypto_connect": "9d82d09995657893",
+    "quic.session_ech_mode": "238d0d09e6499302",
+    "quic.session_init": "ea17999caedc7d66",
     "quic.session_pool": "1ea765b9c1607627",
     "quic.session_ssl_config": "7635d3deddab500f",
     "quiche.chaos_protector": "a7de17d2656a9e7d",
@@ -2880,20 +2902,34 @@
     "quiche.transport_params": "36d8c3abd85717dd",
     "tls.additional_certs": "8e054876f8b48060",
     "tls.cert_compression": "bc195f14f54923eb",
+    "tls.client_context_ech_enabled": "2695ee09b0c2cc0b",
     "tls.client_context_ech_mode": "b446d8ebe76e0a09",
+    "tls.client_context_init": "5af81dd747761219",
+    "tls.client_context_update": "ee18980d0e1ed8f8",
     "tls.client_init": "a8ae5c62273a43f8",
+    "tls.compliance": "ecc540a4c89a86b2",
+    "tls.configure_ech": "c0c9e688b5aee1c0",
+    "tls.connect_job_ech": "9a9b9e02e820ec46",
     "tls.connect_job_params": "e9e68f120a54cb4b",
     "tls.context_config": "37794170125fd2ac",
     "tls.context_config_mojo": "219f7f0327642371",
     "tls.context_config_mojom": "010e887abe4e712f",
     "tls.context_groups": "77470b17662c0ab5",
+    "tls.ech_enabled_init": "8421b02d41298372",
+    "tls.ech_enabled_update": "e4de920adbb263dd",
     "tls.ech_mode": "d6da1cc3c040cab4",
     "tls.force_http11": "a5e8e22454caf54b",
+    "tls.new_ssl_config": "d43e92bb37f175d6",
     "tls.root_store_certs": "88fdf305210c64f1",
+    "tls.server_padding": "eb292c06fae1b2e0",
     "tls.session_params": "916ee003206259bb",
     "tls.ssl_connect": "6596d72b38b9efce",
+    "tls.ssl_prefs": "1739c933631ef961",
+    "tls.ssl_prefs_binding": "90276a196457d93b",
+    "tls.trust_anchor_advertise": "11824e677dbae191",
     "tls.trust_anchor_encoding": "6cefcec91741f32c",
     "tls.trust_anchor_override": "9158835a84e82e84",
+    "tls.trust_anchor_select": "65d394a8648bb6c5",
     "ua.brand_list": "57a1914e2cc03e99",
     "ua.build": "b2fdbd9080903a30",
     "ua.greased_brand": "d5886ad1487d57b9",

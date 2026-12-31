@@ -4,9 +4,12 @@ const (
 	rootStore       = "net/data/ssl/chrome_root_store/"
 	sslConfig       = "net/ssl/ssl_config_service.cc"
 	sslConfigMgr    = "chrome/browser/ssl/ssl_config_service_manager.cc"
+	sslConfigMojo   = "services/network/ssl_config_service_mojo.cc"
+	preconnector    = "chrome/browser/navigation_predictor/search_engine_preconnector.cc"
 	quicSession     = "net/quic/quic_chromium_client_session.cc"
 	webTransport    = "net/quic/dedicated_web_transport_http3_client.cc"
 	sslClientSocket = "net/socket/ssl_client_socket_impl.cc"
+	clientContext   = "net/socket/ssl_client_socket.cc"
 	userAgentUtils  = "components/embedder_support/user_agent_utils.cc"
 	acceptConstants = "content/common/content_constants_internal.h"
 	boringExtension = "ssl/extensions.cc"
@@ -38,8 +41,15 @@ var Manifest = []Anchor{
 	{Name: "tls.trust_anchor_override", Repo: Chromium, Path: "chrome/browser/component_updater/pki_metadata_component_installer.cc", Kind: KindRegion, Symbol: `bool PKIMetadataComponentInstallerService::UpdateCRSTrustAnchorIDs\(`},
 	{Name: "tls.trust_anchor_encoding", Repo: Chromium, Path: "net/cert/x509_util.cc", Kind: KindRegion, Symbol: `std::vector<uint8_t> EncodeTlsRequestedTrustAnchorIDList\(`},
 	{Name: "tls.trust_anchor_selection", Repo: Chromium, Path: sslConfigMgr, Kind: KindLines, Symbol: `TrustAnchorIDs|kVerifyMTCs|kNonMtc`},
+	{Name: "tls.ssl_prefs", Repo: Chromium, Path: sslConfigMgr, Kind: KindRegion, Symbol: `void SSLConfigServiceManager::RegisterPrefs\(`},
+	{Name: "tls.ech_pref_default", Repo: Chromium, Path: sslConfigMgr, Kind: KindCapture, Symbol: `(?s)RegisterBooleanPref\(\s*prefs::kEncryptedClientHelloEnabled,\s*(.*?)\s*\);`},
+	{Name: "tls.ssl_prefs_binding", Repo: Chromium, Path: sslConfigMgr, Kind: KindRegion, Symbol: `SSLConfigServiceManager::SSLConfigServiceManager\(`},
+	{Name: "tls.new_ssl_config", Repo: Chromium, Path: sslConfigMgr, Kind: KindRegion, Symbol: `SSLConfigServiceManager::GetNewSSLConfig\(\)`},
+	{Name: "tls.compliance", Repo: Chromium, Path: sslConfigMgr, Kind: KindRegion, Symbol: `void SSLConfigServiceManager::ConfigureSSLComplianceSettings\(`},
 	{Name: "tls.connect_job", Repo: Chromium, Path: sslConnectJob, Kind: KindLines, Symbol: `trust_anchor|server_padding|ech_config|early_data`},
 	{Name: "tls.ssl_connect", Repo: Chromium, Path: sslConnectJob, Kind: KindRegion, Symbol: `int SSLConnectJob::DoSSLConnect\(\)`},
+	{Name: "tls.connect_job_ech", Repo: Chromium, Path: sslConnectJob, Kind: KindRegion, Symbol: `bool IsEchEnabled\(SSLClientContext\*`},
+	{Name: "tls.configure_ech", Repo: Chromium, Path: sslClientSocket, Kind: KindRegion, Symbol: `int SSLClientSocketImpl::ConfigureEch\(\)`},
 	{Name: "tls.force_http11", Repo: Chromium, Path: "net/http/http_server_properties.cc", Kind: KindRegion, Symbol: `void HttpServerProperties::MaybeForceHTTP11\(`},
 	{Name: "tls.connect_job_params", Repo: Chromium, Path: "net/socket/connect_job_params_factory.cc", Kind: KindFile},
 	{Name: "tls.session_params", Repo: Chromium, Path: "net/http/http_network_session.cc", Kind: KindFile},
@@ -48,10 +58,18 @@ var Manifest = []Anchor{
 	{Name: "tls.context_config_reads", Repo: Chromium, Path: sslClientSocket, Kind: KindCapture, Symbol: `context_->config\(\)\.(\w+)`},
 	{Name: "tls.context_config", Repo: Chromium, Path: "net/ssl/ssl_config_service.h", Kind: KindRegion, Symbol: `struct NET_EXPORT SSLContextConfig\s*\{`},
 	{Name: "tls.context_groups", Repo: Chromium, Path: sslConfig, Kind: KindRegion, Symbol: `std::vector<uint16_t> SSLContextConfig::GetSupportedGroups\(`},
+	{Name: "tls.server_padding", Repo: Chromium, Path: sslConfig, Kind: KindRegion, Symbol: `SSLContextConfig::RequestServerPadding\(\)`},
+	{Name: "tls.trust_anchor_advertise", Repo: Chromium, Path: sslConfig, Kind: KindRegion, Symbol: `bool SSLContextConfig::ShouldAdvertiseTrustAnchorIDs\(\)`},
+	{Name: "tls.trust_anchor_select", Repo: Chromium, Path: sslConfig, Kind: KindRegion, Symbol: `SSLContextConfig::SelectAllTrustAnchorIDs\(\)`},
 	{Name: "tls.context_config_mojo", Repo: Chromium, Path: "services/network/ssl_config_type_converter.cc", Kind: KindRegion, Symbol: `net::SSLContextConfig MojoSSLConfigToSSLContextConfig\(`},
 	{Name: "tls.context_config_mojom", Repo: Chromium, Path: "services/network/public/mojom/ssl_config.mojom", Kind: KindRegion, Symbol: `struct SSLConfig\s*\{`},
-	{Name: "tls.client_context_ech_mode", Repo: Chromium, Path: "net/socket/ssl_client_socket.cc", Kind: KindRegion, Symbol: `EchMode SSLClientContext::GetEchMode\(`},
-	{Name: "tls.ech_mode", Repo: Chromium, Path: "services/network/ssl_config_service_mojo.cc", Kind: KindRegion, Symbol: `net::EchMode SSLConfigServiceMojo::GetEchMode\(`},
+	{Name: "tls.client_context_ech_mode", Repo: Chromium, Path: clientContext, Kind: KindRegion, Symbol: `EchMode SSLClientContext::GetEchMode\(`},
+	{Name: "tls.client_context_ech_enabled", Repo: Chromium, Path: clientContext, Kind: KindRegion, Symbol: `bool SSLClientContext::IsEchEnabled\(`},
+	{Name: "tls.client_context_init", Repo: Chromium, Path: clientContext, Kind: KindRegion, Symbol: `SSLClientContext::SSLClientContext\(`},
+	{Name: "tls.client_context_update", Repo: Chromium, Path: clientContext, Kind: KindRegion, Symbol: `void SSLClientContext::OnSSLContextConfigChanged\(`},
+	{Name: "tls.ech_mode", Repo: Chromium, Path: sslConfigMojo, Kind: KindRegion, Symbol: `net::EchMode SSLConfigServiceMojo::GetEchMode\(`},
+	{Name: "tls.ech_enabled_init", Repo: Chromium, Path: sslConfigMojo, Kind: KindRegion, Symbol: `SSLConfigServiceMojo::SSLConfigServiceMojo\(`},
+	{Name: "tls.ech_enabled_update", Repo: Chromium, Path: sslConfigMojo, Kind: KindRegion, Symbol: `void SSLConfigServiceMojo::OnSSLConfigUpdated\(`},
 	{Name: "tls.cert_compression", Repo: Chromium, Path: "net/ssl/cert_compression.cc", Kind: KindFile},
 	{Name: "features.net", Repo: Chromium, Path: "net/base/features.cc", Kind: KindFeatures},
 	{Name: "features.chrome", Repo: Chromium, Path: "chrome/common/chrome_features.cc", Kind: KindFeatures},
@@ -102,10 +120,16 @@ var Manifest = []Anchor{
 	{Name: "quic.context_header", Repo: Chromium, Path: "net/quic/quic_context.h", Kind: KindFile},
 	{Name: "quic.context", Repo: Chromium, Path: "net/quic/quic_context.cc", Kind: KindFile},
 	{Name: "quic.session_pool", Repo: Chromium, Path: "net/quic/quic_session_pool.cc", Kind: KindFile},
-	{Name: "quic.search_preconnect", Repo: Chromium, Path: "chrome/browser/navigation_predictor/search_engine_preconnector.cc", Kind: KindRegion, Symbol: `SearchEnginePreconnector::GetConnectionKeepAliveConfig\(\)\s*\{`},
+	{Name: "quic.search_preconnect", Repo: Chromium, Path: preconnector, Kind: KindRegion, Symbol: `SearchEnginePreconnector::GetConnectionKeepAliveConfig\(\)\s*\{`},
+	{Name: "quic.search_preconnect2", Repo: Chromium, Path: preconnector, Kind: KindRegion, Symbol: `bool SearchEnginePreconnector::SearchEnginePreconnect2Enabled\(\)`},
+	{Name: "quic.search_preconnect_dse", Repo: Chromium, Path: preconnector, Kind: KindRegion, Symbol: `void SearchEnginePreconnector::PreconnectDSE\(`},
+	{Name: "features.search_preconnect", Repo: Chromium, Path: preconnector, Kind: KindFeatures},
 	{Name: "quic.default_versions", Repo: Chromium, Path: "net/quic/quic_context.h", Kind: KindRegion, Symbol: `DefaultSupportedQuicVersions\(\)\s*\{`},
 	{Name: "quic.params", Repo: Chromium, Path: "net/quic/quic_context.h", Kind: KindRegion, Symbol: `struct NET_EXPORT QuicParams\s*\{`},
 	{Name: "quic.session_ssl_config", Repo: Chromium, Path: quicSession, Kind: KindRegion, Symbol: `quic::QuicSSLConfig QuicChromiumClientSession::GetSSLConfig\(\)`},
+	{Name: "quic.session_ech_mode", Repo: Chromium, Path: quicSession, Kind: KindRegion, Symbol: `EchMode GetEchModeForHost\(`},
+	{Name: "quic.session_init", Repo: Chromium, Path: quicSession, Kind: KindRegion, Symbol: `QuicChromiumClientSession::QuicChromiumClientSession\(`},
+	{Name: "quic.session_crypto_connect", Repo: Chromium, Path: quicSession, Kind: KindRegion, Symbol: `int QuicChromiumClientSession::CryptoConnect\(`},
 	{Name: "quic.session_pool_groups", Repo: Chromium, Path: "net/quic/quic_session_pool.cc", Kind: KindLines, Symbol: `preferred_groups|SSL_GROUP_`},
 	{Name: "quic.webtransport_crypto", Repo: Chromium, Path: webTransport, Kind: KindLines, Symbol: `crypto_config|preferred_groups|set_alpn|ssl_config|SSL_`},
 	{Name: "quiche.versions", Repo: Quiche, Path: "quiche/quic/core/quic_versions.cc", Kind: KindLines, Symbol: `SupportedVersions\(\)\s*\{|ParsedQuicVersion::RFCv|ParsedQuicVersion::Draft`},

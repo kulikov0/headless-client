@@ -189,6 +189,15 @@ func TestTLSGroupsAndKeySharesMatchTheChromiumSource(t *testing.T) {
 	}
 }
 
+// The capture tests check that the library sends ECH GREASE; this ties it to
+// the pref that turns ECH on.
+func TestECHDefaultMatchesTheChromiumSource(t *testing.T) {
+	source := measuredSource(t)
+	if got := source.Value("tls.ech_pref_default"); !slices.Equal(got, []string{"true"}) {
+		t.Fatalf("chrome %s registers kEncryptedClientHelloEnabled with %q; if ECH is off by default, drop ECH GREASE from the hellos, otherwise point tls.ech_pref_default at its value", source.Version, got)
+	}
+}
+
 func TestTLSTrustAnchorsMatchTheChromiumSource(t *testing.T) {
 	source := measuredSource(t)
 	extension := specExtension(tcpHelloSpec(t), trustAnchorsExtensionID)
@@ -319,11 +328,13 @@ var chromeFeatureStates = map[string]string{
 	"kMaintainConnectionsOnIpv6TempAddrChange":    "ENABLED",
 	"kMigrateSessionsOnNetworkChangeV2":           "kMigrateSessionsOnNetworkChangeV2Default",
 	"kNonMtcTrustAnchorIDs":                       "ENABLED",
+	"kPreconnectToSearch":                         "ENABLED",
 	"kProactiveIpPoolingForInFlightJobs":          "DISABLED",
 	"kQuicEnablePortMigration":                    "ENABLED",
 	"kQuicLongerIdleConnectionTimeout":            "DISABLED",
 	"kQuicSocketSendBufferSize":                   "DISABLED",
 	"kReduceUserAgentMinorVersion":                "ENABLED",
+	"kSearchEnginePreconnect2":                    "ENABLED",
 	"kSuppressTLS12FalseStart":                    "ENABLED",
 	"kTLSKeyExchangeECCPreferP384":                "DISABLED",
 	"kTLSTrustAnchorIDs":                          "ENABLED",
