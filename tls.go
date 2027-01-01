@@ -91,7 +91,7 @@ func (p Profile) WebSocketDialer(options TLSOptions) *websocket.Dialer {
 	dialer := *websocket.DefaultDialer
 	dialer.Proxy = nil
 	dialer.NetDialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		return p.dialTLS(ctx, network, address, keyLog, []string{"http/1.1"}, sessionCache, options)
+		return p.dialTLS(ctx, network, address, keyLog, alpnHTTP11, sessionCache, options)
 	}
 	return &dialer
 }
@@ -154,7 +154,17 @@ func applyChromeSignatureAlgorithms(spec *utls.ClientHelloSpec) {
 	}
 }
 
-func (p Profile) clientHelloSpec(alpnOverride []string, resumable bool) (*utls.ClientHelloSpec, error) {
+// helloALPN is the ALPN a TCP hello offers.
+type helloALPN int
+
+const (
+	// alpnProfile is the profile's list, with ALPS.
+	alpnProfile helloALPN = iota
+	// alpnHTTP11 is http/1.1 alone, without ALPS, for a WebSocket.
+	alpnHTTP11
+)
+
+func (p Profile) clientHelloSpec(alpn helloALPN, resumable bool) (*utls.ClientHelloSpec, error) {
 	spec, err := utls.UTLSIdToSpec(p.ClientHelloID())
 	if err != nil {
 		return nil, err
@@ -163,12 +173,12 @@ func (p Profile) clientHelloSpec(alpnOverride []string, resumable bool) (*utls.C
 		applyChromeSignatureAlgorithms(&spec)
 		spec.Extensions = permuteChromeExtensions(insertBeforeTrailingGREASE(spec.Extensions, chromeTrustAnchorsExtension()))
 	}
-	if alpnOverride != nil {
+	if alpn == alpnHTTP11 {
 		filtered := spec.Extensions[:0]
 		for _, extension := range spec.Extensions {
 			switch typed := extension.(type) {
 			case *utls.ALPNExtension:
-				typed.AlpnProtocols = alpnOverride
+				typed.AlpnProtocols = []string{"http/1.1"}
 			case *utls.ApplicationSettingsExtension, *utls.ApplicationSettingsExtensionNew:
 				continue
 			}
@@ -192,11 +202,11 @@ func appendPreSharedKeyExtension(spec *utls.ClientHelloSpec) {
 	spec.Extensions = append(spec.Extensions, &utls.UtlsPreSharedKeyExtension{})
 }
 
-func (p Profile) chromeTLSClient(rawConn net.Conn, serverName string, keyLog io.Writer, alpnOverride []string, sessionCache utls.ClientSessionCache, insecureSkipVerify bool) (*utls.UConn, error) {
+func (p Profile) chromeTLSClient(rawConn net.Conn, serverName string, keyLog io.Writer, alpn helloALPN, sessionCache utls.ClientSessionCache, insecureSkipVerify bool) (*utls.UConn, error) {
 	config := chromeTLSConfig(serverName, insecureSkipVerify, keyLog)
 	config.ClientSessionCache = sessionCache
 	config.OmitEmptyPsk = true
-	spec, err := p.clientHelloSpec(alpnOverride, sessionCache != nil)
+	spec, err := p.clientHelloSpec(alpn, sessionCache != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +218,7 @@ func (p Profile) chromeTLSClient(rawConn net.Conn, serverName string, keyLog io.
 	return uConn, nil
 }
 
-func (p Profile) dialTLS(ctx context.Context, network, address string, keyLog io.Writer, alpnOverride []string, sessionCache utls.ClientSessionCache, options TLSOptions) (net.Conn, error) {
+func (p Profile) dialTLS(ctx context.Context, network, address string, keyLog io.Writer, alpn helloALPN, sessionCache utls.ClientSessionCache, options TLSOptions) (net.Conn, error) {
 	dialContext := options.DialContext
 	if dialContext == nil {
 		dialContext = chromeDialer().DialContext
@@ -225,7 +235,7 @@ func (p Profile) dialTLS(ctx context.Context, network, address string, keyLog io
 		}
 		serverName = host
 	}
-	uConn, err := p.chromeTLSClient(rawConn, serverName, keyLog, alpnOverride, sessionCache, options.InsecureSkipVerify)
+	uConn, err := p.chromeTLSClient(rawConn, serverName, keyLog, alpn, sessionCache, options.InsecureSkipVerify)
 	if err != nil {
 		rawConn.Close()
 		return nil, err
@@ -269,7 +279,7 @@ func (t *chromeRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 		request.Header.Set("User-Agent", t.profile.userAgent)
 	}
 	if _, present := request.Header["Sec-Fetch-Site"]; present {
-		request.Header.Set("Sec-Fetch-Site", secFetchSiteForRequest(request))
+		request.Header.Set("Sec-Fetch-Site", secFetchSiteForRequest(request).String())
 	}
 
 	port := request.URL.Port()
@@ -324,7 +334,7 @@ func (t *chromeRoundTripper) roundTripOnIdle(request *http.Request, address stri
 }
 
 func (t *chromeRoundTripper) roundTripOnNew(request *http.Request, address string) (*http.Response, error) {
-	uConn, err := t.profile.dialTLS(request.Context(), "tcp", address, t.keyLog, nil, t.sessionCache, t.options)
+	uConn, err := t.profile.dialTLS(request.Context(), "tcp", address, t.keyLog, alpnProfile, t.sessionCache, t.options)
 	if err != nil {
 		return nil, err
 	}

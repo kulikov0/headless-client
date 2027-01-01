@@ -20,9 +20,9 @@ import (
 	utls "github.com/refraction-networking/utls"
 )
 
-func specSignatureAlgorithms(t *testing.T, profile Profile, alpnOverride []string) []utls.SignatureScheme {
+func specSignatureAlgorithms(t *testing.T, profile Profile, alpn helloALPN) []utls.SignatureScheme {
 	t.Helper()
-	spec, err := profile.clientHelloSpec(alpnOverride, false)
+	spec, err := profile.clientHelloSpec(alpn, false)
 	if err != nil {
 		t.Fatalf("clientHelloSpec: %v", err)
 	}
@@ -39,7 +39,7 @@ func specSignatureAlgorithms(t *testing.T, profile Profile, alpnOverride []strin
 func TestSignatureAlgorithmGREASEIsDrawnPerConnection(t *testing.T) {
 	seen := map[uint16]bool{}
 	for range 64 {
-		value := uint16(specSignatureAlgorithms(t, ChromeWindows, nil)[0])
+		value := uint16(specSignatureAlgorithms(t, ChromeWindows, alpnProfile)[0])
 		if !isGREASE(value) {
 			t.Fatalf("leading signature algorithm %#04x is not a GREASE value", value)
 		}
@@ -52,7 +52,7 @@ func TestSignatureAlgorithmGREASEIsDrawnPerConnection(t *testing.T) {
 
 func TestNonChromeParrotKeepsItsOwnSignatureAlgorithms(t *testing.T) {
 	firefox := ChromeWindows.WithClientHelloID(utls.HelloFirefox_120)
-	for _, algorithm := range specSignatureAlgorithms(t, firefox, nil) {
+	for _, algorithm := range specSignatureAlgorithms(t, firefox, alpnProfile) {
 		if slices.Contains(chromePostQuantumSignatureAlgorithms, algorithm) {
 			t.Fatalf("firefox parrot carries the chrome signature algorithm %#04x", algorithm)
 		}
@@ -60,7 +60,7 @@ func TestNonChromeParrotKeepsItsOwnSignatureAlgorithms(t *testing.T) {
 }
 
 func TestSignatureAlgorithmsAreNotDuplicated(t *testing.T) {
-	spec, err := ChromeWindows.clientHelloSpec(nil, false)
+	spec, err := ChromeWindows.clientHelloSpec(alpnProfile, false)
 	if err != nil {
 		t.Fatalf("clientHelloSpec: %v", err)
 	}
@@ -185,7 +185,7 @@ func dialWithOptions(t *testing.T, address string, options TLSOptions, sessionCa
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	conn, err := ChromeWindows.dialTLS(ctx, "tcp", address, nil, nil, sessionCache, options)
+	conn, err := ChromeWindows.dialTLS(ctx, "tcp", address, nil, alpnProfile, sessionCache, options)
 	if err == nil {
 		conn.Close()
 	}
@@ -210,7 +210,7 @@ func TestDialContextReceivesTheOriginalAddress(t *testing.T) {
 			return nil, io.EOF
 		},
 	}
-	if _, err := ChromeWindows.dialTLS(context.Background(), "tcp", "example.com:443", nil, nil, nil, options); err == nil {
+	if _, err := ChromeWindows.dialTLS(context.Background(), "tcp", "example.com:443", nil, alpnProfile, nil, options); err == nil {
 		t.Fatal("dial error must surface")
 	}
 	if seen != "example.com:443" {
@@ -358,8 +358,41 @@ func TestHTTPClientSharesOnePoolPerProfile(t *testing.T) {
 	}
 }
 
+func TestWebSocketDialerOffersHTTP11Only(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+	offered := make(chan []string, 1)
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			offered <- nil
+			return
+		}
+		defer conn.Close()
+		tls.Server(conn, &tls.Config{GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			offered <- hello.SupportedProtos
+			return nil, io.EOF
+		}}).Handshake()
+	}()
+
+	dialer := ChromeWindows.WebSocketDialer(TLSOptions{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, listener.Addr().String())
+	}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if conn, err := dialer.NetDialTLSContext(ctx, "tcp", "example.com:443"); err == nil {
+		conn.Close()
+	}
+	if got := <-offered; !slices.Equal(got, []string{"http/1.1"}) {
+		t.Fatalf("the websocket hello offers alpn %v, want http/1.1 only", got)
+	}
+}
+
 func TestWebSocketSpecDropsApplicationSettings(t *testing.T) {
-	spec, err := ChromeWindows.clientHelloSpec([]string{"http/1.1"}, false)
+	spec, err := ChromeWindows.clientHelloSpec(alpnHTTP11, false)
 	if err != nil {
 		t.Fatalf("clientHelloSpec: %v", err)
 	}

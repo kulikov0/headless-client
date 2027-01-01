@@ -24,11 +24,19 @@ const (
 	settingsEnableWebtransportDraft06 = 0x2b603742
 )
 
-func settingsForMode(mode string) (map[uint64]uint64, bool, error) {
+type probeMode string
+
+const (
+	modeCurrent probeMode = "current"
+	modeChrome  probeMode = "chrome"
+	modeNaive   probeMode = "naive"
+)
+
+func settingsForMode(mode probeMode) (map[uint64]uint64, bool, error) {
 	switch mode {
-	case "current":
+	case modeCurrent:
 		return map[uint64]uint64{settingsEnableWebtransportDraft06: 1}, false, nil
-	case "chrome":
+	case modeChrome:
 		return map[uint64]uint64{
 			settingQPACKMaxTableCapacity:      65536,
 			settingMaxFieldSectionSize:        16384,
@@ -37,7 +45,7 @@ func settingsForMode(mode string) (map[uint64]uint64, bool, error) {
 			settingDatagramDraft04:            1,
 			settingsEnableWebtransportDraft06: 1,
 		}, false, nil
-	case "naive":
+	case modeNaive:
 		return map[uint64]uint64{
 			settingQPACKMaxTableCapacity:      65536,
 			settingMaxFieldSectionSize:        16384,
@@ -60,8 +68,8 @@ func keyLogWriter() (*os.File, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 }
 
-func connectHeader(mode, origin string) http.Header {
-	if mode == "current" {
+func connectHeader(mode probeMode, origin string) http.Header {
+	if mode == modeCurrent {
 		return http.Header{}
 	}
 	return headless.ChromeWindows.WebTransportConnectHeader(origin)
@@ -98,7 +106,7 @@ func sendConnect(ctx context.Context, control *http3.RawClientConn, serverName, 
 	return response.StatusCode, nil
 }
 
-func run(address, serverName, mode, requestPath, origin string) error {
+func run(address, serverName string, mode probeMode, requestPath, origin string) error {
 	additionalSettings, enableDatagrams, err := settingsForMode(mode)
 	if err != nil {
 		return err
@@ -141,8 +149,8 @@ func run(address, serverName, mode, requestPath, origin string) error {
 
 	transport := &http3.Transport{
 		EnableDatagrams:    enableDatagrams,
-		SendGreaseFrames:   mode != "current",
-		DisableCompression: mode != "current",
+		SendGreaseFrames:   mode != modeCurrent,
+		DisableCompression: mode != modeCurrent,
 		AdditionalSettings: additionalSettings,
 	}
 	control := transport.NewRawClientConn(conn)
@@ -161,7 +169,7 @@ func run(address, serverName, mode, requestPath, origin string) error {
 		mode, settings.EnableDatagrams, settings.EnableExtendedConnect, settings.Other)
 
 	if requestPath != "" {
-		if mode != "current" && origin == "" {
+		if mode != modeCurrent && origin == "" {
 			return fmt.Errorf("mode %q sends a header block, so it needs an origin argument", mode)
 		}
 		status, err := sendConnect(dialCtx, control, serverName, address, requestPath, connectHeader(mode, origin))
@@ -216,7 +224,7 @@ func main() {
 	if len(os.Args) > 5 {
 		origin = os.Args[5]
 	}
-	if err := run(os.Args[1], os.Args[2], os.Args[3], requestPath, origin); err != nil {
+	if err := run(os.Args[1], os.Args[2], probeMode(os.Args[3]), requestPath, origin); err != nil {
 		fmt.Fprintf(os.Stderr, "mode=%s FAILED: %v\n", os.Args[3], err)
 		os.Exit(1)
 	}

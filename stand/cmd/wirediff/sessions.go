@@ -22,7 +22,7 @@ type sessionObservation struct {
 }
 
 type sessionGroup struct {
-	protocol string
+	protocol wire.Protocol
 	target   string
 	sessions []*wire.Session
 }
@@ -119,7 +119,7 @@ func groupSessions(role *roleCapture, sni string) map[string]*sessionGroup {
 		if sni != "" && !strings.Contains(observed.target, sni) {
 			continue
 		}
-		key := observed.session.Protocol + " " + observed.target
+		key := string(observed.session.Protocol) + " " + observed.target
 		existing, known := groups[key]
 		if !known {
 			existing = &sessionGroup{protocol: observed.session.Protocol, target: observed.target}

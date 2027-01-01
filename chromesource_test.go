@@ -60,7 +60,7 @@ func withoutGREASE[Value ~uint16](values []Value) []uint16 {
 
 func tcpHelloSpec(t *testing.T) *utls.ClientHelloSpec {
 	t.Helper()
-	spec, err := ChromeWindows.clientHelloSpec(nil, false)
+	spec, err := ChromeWindows.clientHelloSpec(alpnProfile, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,9 +140,9 @@ func TestTLSSignatureAlgorithmsMatchTheChromiumSource(t *testing.T) {
 	greased := slices.Equal(greaseFlag, []string{"grease_enabled"}) && sourceSendsGREASE(source) ||
 		slices.Equal(greaseFlag, []string{"grease_sigalgs_enabled"}) && slices.Contains(source.Value("tls.ssl_calls"), "SSL_CTX_set_grease_sigalgs_enabled")
 
-	for _, alpnOverride := range [][]string{nil, {"http/1.1"}} {
+	for _, alpn := range []helloALPN{alpnProfile, alpnHTTP11} {
 		var got []uint16
-		for _, scheme := range specSignatureAlgorithms(t, ChromeWindows, alpnOverride) {
+		for _, scheme := range specSignatureAlgorithms(t, ChromeWindows, alpn) {
 			got = append(got, uint16(scheme))
 		}
 		if greased {

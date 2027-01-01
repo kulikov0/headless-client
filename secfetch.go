@@ -8,12 +8,19 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
+// secFetchSite is a Sec-Fetch-Site value; a redirect chain takes the greatest.
+type secFetchSite int
+
 const (
-	secFetchSiteNone       = "none"
-	secFetchSiteSameOrigin = "same-origin"
-	secFetchSiteSameSite   = "same-site"
-	secFetchSiteCrossSite  = "cross-site"
+	secFetchSiteNone secFetchSite = iota
+	secFetchSiteSameOrigin
+	secFetchSiteSameSite
+	secFetchSiteCrossSite
 )
+
+func (s secFetchSite) String() string {
+	return [...]string{"none", "same-origin", "same-site", "cross-site"}[s]
+}
 
 var networkSchemeDefaultPorts = map[string]string{
 	"http":  "80",
@@ -23,13 +30,11 @@ var networkSchemeDefaultPorts = map[string]string{
 	"ftp":   "21",
 }
 
-var secFetchSiteDistance = map[string]int{
-	secFetchSiteSameOrigin: 0,
-	secFetchSiteSameSite:   1,
-	secFetchSiteCrossSite:  2,
+func SecFetchSite(initiator, target string) string {
+	return secFetchSiteOf(initiator, target).String()
 }
 
-func SecFetchSite(initiator, target string) string {
+func secFetchSiteOf(initiator, target string) secFetchSite {
 	if initiator == "" {
 		return secFetchSiteNone
 	}
@@ -100,7 +105,7 @@ func sameSite(initiator, target *url.URL) bool {
 	return initiatorSite == targetSite
 }
 
-func secFetchSiteForRequest(request *http.Request) string {
+func secFetchSiteForRequest(request *http.Request) secFetchSite {
 	if request.URL == nil {
 		return secFetchSiteCrossSite
 	}
@@ -116,10 +121,7 @@ func secFetchSiteForRequest(request *http.Request) string {
 
 	worstSite := secFetchSiteSameOrigin
 	for _, hop := range redirectChain {
-		site := SecFetchSite(initiator, hop.URL.String())
-		if secFetchSiteDistance[site] > secFetchSiteDistance[worstSite] {
-			worstSite = site
-		}
+		worstSite = max(worstSite, secFetchSiteOf(initiator, hop.URL.String()))
 	}
 
 	return worstSite

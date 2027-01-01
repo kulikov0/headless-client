@@ -16,7 +16,7 @@ import (
 )
 
 type group struct {
-	transport string
+	transport helloTransport
 	target    string
 	hellos    []*wire.Hello
 }
@@ -255,9 +255,9 @@ func writeFingerprint(path string, roles []*roleCapture, sni, webTransport strin
 				continue
 			}
 			switch {
-			case observed.transport == "quic" && webTransport != "" && observed.target == webTransport:
+			case observed.transport == transportQUIC && webTransport != "" && observed.target == webTransport:
 				fixture.WebTransport.Add(observed.hello.Print())
-			case observed.transport == "quic":
+			case observed.transport == transportQUIC:
 				fixture.QUIC.Add(observed.hello.Print())
 			default:
 				fixture.TLS.Add(observed.hello.Print())
@@ -331,7 +331,7 @@ func groupHellos(role *roleCapture, sni string, clientOnly bool) map[string]*gro
 		if sni != "" && !strings.Contains(observed.target, sni) {
 			continue
 		}
-		key := observed.transport + " " + observed.target
+		key := string(observed.transport) + " " + observed.target
 		existing, known := groups[key]
 		if !known {
 			existing = &group{transport: observed.transport, target: observed.target}

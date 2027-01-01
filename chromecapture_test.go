@@ -55,7 +55,7 @@ func libraryTCPHello(t *testing.T, cache utls.ClientSessionCache) *wire.Hello {
 	client, server := net.Pipe()
 	defer client.Close()
 	defer server.Close()
-	connection, err := ChromeWindows.chromeTLSClient(client, "www.example.com", nil, nil, cache, false)
+	connection, err := ChromeWindows.chromeTLSClient(client, "www.example.com", nil, alpnProfile, cache, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func resumingCache(t *testing.T) utls.ClientSessionCache {
 		t.Fatal(err)
 	}
 	cache := utls.NewLRUClientSessionCache(0)
-	connection, err := ChromeWindows.chromeTLSClient(raw, "www.example.com", nil, nil, cache, true)
+	connection, err := ChromeWindows.chromeTLSClient(raw, "www.example.com", nil, alpnProfile, cache, true)
 	if err != nil {
 		t.Fatal(err)
 	}

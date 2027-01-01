@@ -69,14 +69,14 @@ func fingerprintHello(extensions []uint16, greaseAt int) *wire.Hello {
 
 func TestFingerprintFilesTheWebTransportHost(t *testing.T) {
 	tcp := []observation{
-		{fingerprintHello([]uint16{0x0010}, -1), "www.example.com", "tls"},
-		{fingerprintHello([]uint16{0x0010, 0x0029}, -1), "www.example.com", "tls"},
+		{fingerprintHello([]uint16{0x0010}, -1), "www.example.com", transportTLS},
+		{fingerprintHello([]uint16{0x0010, 0x0029}, -1), "www.example.com", transportTLS},
 	}
 	http3 := func(target string, greaseAt int) observation {
-		return observation{fingerprintHello([]uint16{0x0010, 0xfe0d}, greaseAt), target, "quic"}
+		return observation{fingerprintHello([]uint16{0x0010, 0xfe0d}, greaseAt), target, transportQUIC}
 	}
 	webTransport := func(greaseAt int) observation {
-		return observation{fingerprintHello([]uint16{0x0010}, greaseAt), "wt.example.com", "quic"}
+		return observation{fingerprintHello([]uint16{0x0010}, greaseAt), "wt.example.com", transportQUIC}
 	}
 	both := append(slices.Clone(tcp), http3("www.example.com", 0), http3("www.example.com", 1), http3("wt.example.com.cdn", 1),
 		webTransport(0), webTransport(1))

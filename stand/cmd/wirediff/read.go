@@ -20,10 +20,18 @@ const (
 	loopbackSuffix           = ".loopback.pcap"
 )
 
+type helloTransport string
+
+const (
+	transportTLS  helloTransport = "tls"
+	transportDTLS helloTransport = "dtls"
+	transportQUIC helloTransport = "quic"
+)
+
 type observation struct {
 	hello     *wire.Hello
 	target    string
-	transport string
+	transport helloTransport
 }
 
 type roleCapture struct {
@@ -37,7 +45,7 @@ type roleCapture struct {
 	skipped      map[string]int
 }
 
-func (c *roleCapture) observe(hello *wire.Hello, target, transport string) {
+func (c *roleCapture) observe(hello *wire.Hello, target string, transport helloTransport) {
 	if hello == nil {
 		return
 	}
@@ -96,7 +104,7 @@ func readCapture(name, path string) (*roleCapture, error) {
 		case *layers.TCP:
 			hello, err := assembler.AssembleTCP(flowKey, payload)
 			if err == nil {
-				capture.observe(hello, target, "tls")
+				capture.observe(hello, target, transportTLS)
 			}
 
 		case *layers.UDP:
@@ -104,7 +112,7 @@ func readCapture(name, path string) (*roleCapture, error) {
 			if payload[0] == dtlsHandshakeContentType {
 				hello, err := assembler.AssembleDTLS(flowKey, payload)
 				if err == nil {
-					capture.observe(hello, target, "dtls")
+					capture.observe(hello, target, transportDTLS)
 				}
 				continue
 			}
@@ -112,7 +120,7 @@ func readCapture(name, path string) (*roleCapture, error) {
 				continue
 			}
 			_, hello := assembler.AssembleQUIC(payload)
-			capture.observe(hello, target, "quic")
+			capture.observe(hello, target, transportQUIC)
 		}
 	}
 	capture.tcpFlows = assembler.Flows()

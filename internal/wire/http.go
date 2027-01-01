@@ -12,10 +12,15 @@ import (
 	"golang.org/x/net/http2/hpack"
 )
 
-const (
-	ProtocolHTTP2  = "h2"
-	ProtocolHTTP11 = "http/1.1"
+// Protocol is the ALPN name of a session's protocol.
+type Protocol string
 
+const (
+	ProtocolHTTP2  Protocol = "h2"
+	ProtocolHTTP11 Protocol = "http/1.1"
+)
+
+const (
 	maxHPACKTableSize = 1 << 16
 	maxHTTP2FrameSize = 1<<24 - 1
 )
@@ -46,7 +51,7 @@ type Request struct {
 }
 
 type Session struct {
-	Protocol     string
+	Protocol     Protocol
 	Settings     []HTTP2Setting
 	WindowUpdate uint32
 	Priorities   []HTTP2Priority
