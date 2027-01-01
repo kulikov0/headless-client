@@ -14,6 +14,11 @@ const (
 	acceptConstants = "content/common/content_constants_internal.h"
 	boringExtension = "ssl/extensions.cc"
 	sslConnectJob   = "net/socket/ssl_connect_job.cc"
+	localesGNI      = "build/config/locales.gni"
+	languagePrefs   = "components/language/core/browser/language_prefs.cc"
+	profileNetwork  = "chrome/browser/net/profile_network_context_service.cc"
+	httpUtil        = "net/http/http_util.cc"
+	httpUtilTest    = "net/http/http_util_unittest.cc"
 
 	quicheTLSConnection    = "quiche/quic/core/crypto/tls_connection.cc"
 	quicheClientHandshaker = "quiche/quic/core/tls_client_handshaker.cc"
@@ -102,6 +107,27 @@ var Manifest = []Anchor{
 	{Name: "accept.sxg_suffix", Repo: Chromium, Path: "content/browser/web_package/signed_exchange_consts.h", Kind: KindCString, Symbol: "kAcceptHeaderSignedExchangeSuffix"},
 	{Name: "accept.frame_value", Repo: Chromium, Path: "content/public/browser/frame_accept_header.cc", Kind: KindRegion, Symbol: `std::string FrameAcceptHeaderValue\(`},
 	{Name: "accept.sxg_allowed", Repo: Chromium, Path: "chrome/browser/chrome_content_browser_client.cc", Kind: KindRegion, Symbol: `bool ChromeContentBrowserClient::AllowSignedExchange\(`},
+	{Name: "language.locale_lists", Repo: Chromium, Path: "components/components_locale_settings.grd", Kind: KindGRDMessage, Symbol: "IDS_ACCEPT_LANGUAGES"},
+	{Name: "language.all_locales", Repo: Chromium, Path: localesGNI, Kind: KindGNList, Symbol: "all_chrome_locales"},
+	{Name: "language.extended_locales", Repo: Chromium, Path: localesGNI, Kind: KindGNList, Symbol: "extended_locales"},
+	{Name: "language.pseudolocales", Repo: Chromium, Path: localesGNI, Kind: KindGNList, Symbol: "pseudolocales"},
+	{Name: "language.platform_locales", Repo: Chromium, Path: localesGNI, Kind: KindLines, Symbol: `^[^#]*\b(platform_pak_locales|enable_pseudolocales)\b|^\s*\w+_locales [+-]=|^(if|} else)\b`},
+	{Name: "language.selectable", Repo: Chromium, Path: "ui/base/l10n/chromium_language_matcher.cc", Kind: KindRegionStrings, Symbol: `kAcceptLanguageList\s*=`},
+	{Name: "language.pref_default", Repo: Chromium, Path: languagePrefs, Kind: KindCapture, Symbol: `(?s)RegisterStringPref\(\s*language::prefs::kAcceptLanguages,\s*(.*?),\s*user_prefs::`},
+	{Name: "language.pref_dedup", Repo: Chromium, Path: languagePrefs, Kind: KindRegion, Symbol: `LanguagePrefs::GetDeduplicatedUserLanguages\(`},
+	{Name: "language.pref_update", Repo: Chromium, Path: languagePrefs, Kind: KindRegion, Symbol: `void LanguagePrefs::UpdateAcceptLanguagesPref\(`},
+	{Name: "language.compute", Repo: Chromium, Path: profileNetwork, Kind: KindRegion, Symbol: `std::string ProfileNetworkContextService::ComputeAcceptLanguage\(\) const`},
+	{Name: "language.compute_from_pref", Repo: Chromium, Path: profileNetwork, Kind: KindRegion, Symbol: `std::string ComputeAcceptLanguageFromPref\(`},
+	{Name: "language.max_count", Repo: Chromium, Path: languagePrefs, Kind: KindRegion, Symbol: `std::string GetLanguagesWithMaxCount\(`},
+	{Name: "language.request_header", Repo: Chromium, Path: "net/url_request/url_request_http_job.cc", Kind: KindRegion, Symbol: `void URLRequestHttpJob::AddExtraHeaders\(\)`},
+	{Name: "language.expand", Repo: Chromium, Path: httpUtil, Kind: KindRegion, Symbol: `std::string HttpUtil::ExpandLanguageList\(`},
+	{Name: "language.header", Repo: Chromium, Path: httpUtil, Kind: KindRegion, Symbol: `std::string HttpUtil::GenerateAcceptLanguageHeader\(`},
+	{Name: "language.builder", Repo: Chromium, Path: httpUtil, Kind: KindRegion, Symbol: `class AcceptLanguageBuilder\s*\{`},
+	{Name: "language.base_code", Repo: Chromium, Path: httpUtil, Kind: KindRegion, Symbol: `std::string_view GetBaseLanguageCode\(`},
+	{Name: "language.expand_cases", Repo: Chromium, Path: httpUtilTest, Kind: KindCapture, Symbol: `(?s)EXPECT_EQ\(\s*"([^"]*)",\s*HttpUtil::ExpandLanguageList\(\s*"([^"]*)"\s*\)\s*\)`},
+	{Name: "language.header_cases", Repo: Chromium, Path: httpUtilTest, Kind: KindCapture, Symbol: `(?s)HttpUtil::GenerateAcceptLanguageHeader\(\s*"([^"]*)"\s*\);\s*(EXPECT_(?:[^;"]|"[^"]*")*);`},
+	{Name: "features.language", Repo: Chromium, Path: "components/language/core/common/language_experiments.cc", Kind: KindFeatures},
+	{Name: "params.language", Repo: Chromium, Path: "components/language/core/common/language_experiments.cc", Kind: KindFeatureParams},
 	{Name: "gn.enable_jxl_decoder", Repo: Chromium, Path: "third_party/blink/renderer/config.gni", Kind: KindGNArg, Symbol: "enable_jxl_decoder"},
 	{Name: "gn.enable_dav1d_decoder", Repo: Chromium, Path: "media/media_options.gni", Kind: KindLines, Symbol: `enable_dav1d_decoder`},
 	{Name: "features.blink", Repo: Chromium, Path: "third_party/blink/common/features.cc", Kind: KindFeatures},

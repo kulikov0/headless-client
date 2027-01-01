@@ -13,6 +13,7 @@ const usage = `usage:
   chromesource snapshot [-sources DIR] [-out DIR] [-offline] VERSION
   chromesource diff [-sources DIR] OLD NEW
   chromesource trustanchors [-sources DIR] [-offline] VERSION FILE
+  chromesource languages [-out DIR] VERSION FILE
 
 snapshot reads the anchored files of VERSION from DIR/VERSION, fetching the
 missing ones from googlesource at the release tag and the DEPS revisions, and
@@ -20,6 +21,8 @@ writes DIR/VERSION/snapshot.json and OUT/VERSION.json.
 diff compares two snapshots and prints every anchored change.
 trustanchors writes the certificates behind VERSION's trust anchor IDs to FILE
 as PEM, each with its ID in a Trust-Anchor-ID header.
+languages writes Go constants for the Windows UI locales and the accepted
+languages of VERSION, read from its snapshot in OUT, to FILE.
 `
 
 func main() {
@@ -50,6 +53,11 @@ func main() {
 			fail(usage)
 		}
 		diff(*sources, flags.Arg(0), flags.Arg(1))
+	case "languages":
+		if flags.NArg() != 2 {
+			fail(usage)
+		}
+		languages(*out, flags.Arg(0), flags.Arg(1))
 	default:
 		fail(usage)
 	}
@@ -96,6 +104,25 @@ func trustAnchors(sources, version, path string, offline bool) {
 		fail("%v\n", err)
 	}
 	fmt.Printf("%s: wrote %s\n", version, path)
+}
+
+func languages(out, version, path string) {
+	snapshot, err := chromesource.Load(filepath.Join(out, version+".json"))
+	if err != nil {
+		fail("%v\n", err)
+	}
+	locales, languages, err := chromesource.LanguageTables(snapshot)
+	if err != nil {
+		fail("%v\n", err)
+	}
+	data, err := chromesource.LanguageTablesGo(version, locales, languages)
+	if err != nil {
+		fail("%v\n", err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		fail("%v\n", err)
+	}
+	fmt.Printf("%s: wrote %d locales and %d languages to %s\n", version, len(locales), len(languages), path)
 }
 
 func diff(sources, older, newer string) {

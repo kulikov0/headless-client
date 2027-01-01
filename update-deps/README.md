@@ -169,6 +169,7 @@ Steps:
     go run ./internal/cmd/chromesource snapshot VERSION
     go run ./internal/cmd/chromesource diff OLD NEW
     go run ./internal/cmd/chromesource trustanchors VERSION trustanchors.pem
+    go run ./internal/cmd/chromesource languages VERSION languages.go
 
 The tool reads the Chromium, BoringSSL and quiche files listed in
 internal/chromesource/manifest.go. Chromium files come from the release tag,
@@ -187,6 +188,10 @@ the snapshot whose major version equals `measuredChromeMajorVersion`.
 SHA-256 against the root store's PEM files, with each ID in a header. The
 library embeds the file and builds both the extension and the verifier from it.
 
+`languages` writes `Locale` and `Language` constants from the snapshot: the
+Windows UI locales with their default language lists, and the languages
+Chrome's settings accept.
+
 A manifest entry either extracts a value, such as a constant, an array, a
 feature default or the trust anchor IDs, or watches a function or a file by
 hash. The snapshot also lists the features and feature params read in the code
@@ -199,7 +204,7 @@ To move the profile to a new Chrome:
 1. Run `snapshot` for the new version and `diff` against the current one.
 2. Review every change in the diff, including the watched regions, which no test
    checks.
-3. Run `trustanchors` for the new version.
+3. Run `trustanchors` and `languages` for the new version.
 4. Build the stand with that Chrome, capture it, and write the fixture with
    `wirediff -fingerprint` (see stand/README.md).
 5. Set `measuredChromeMajorVersion` and remove the old snapshot and fixture from

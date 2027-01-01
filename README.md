@@ -233,9 +233,13 @@ one part changed and leaves the receiver alone.
 
 ```go
 profile := headless.ChromeWindows.
-	WithAcceptLanguage("en-US,en;q=0.9").
+	WithUILocale(headless.LocaleDe).
 	WithDTLS13Mimicry()
 ```
+
+- `WithUILocale` sends the Accept-Language of Chrome with that UI language, and
+  `WithLanguages` the one for that list in Chrome's language settings. Both
+  follow Chrome's tables and header rules; the default is `LocaleRu`.
 
 - `WithDTLS13Mimicry` is for peers that negotiate DTLS 1.3. It replaces the
   cipher suite list with Chrome's, keeps only the key shares Chrome offers, sets
@@ -329,8 +333,9 @@ The tests check the values the library produces.
 
 - The source tests compare the Accept header, the brand tables, the TLS
   signature algorithms, groups, key shares and trust anchors, the QUIC groups,
-  and the state of every feature and feature param read in the code the manifest
-  covers with the Chromium source snapshot.
+  the Accept-Language tables, and the state of every feature and feature param
+  read in the code the manifest covers with the Chromium source snapshot. The
+  Accept-Language rules also run Chromium's own test cases.
 - The capture tests compare the fresh and resumed TCP hellos and the HTTP/3 and
   WebTransport hellos the library sends with captures of official Chrome.
 - The client hint tests reproduce Chromium's brand generator across versions.
@@ -356,8 +361,8 @@ The following gaps are scheduled. Gaps that will not be addressed are under
 
 ### HTTP
 
-- Accept-Language is fixed to ru-RU. Chrome reads this value from a per-locale
-  resource. It does not derive the value, so a table is required.
+- Chrome takes its UI language from the Windows display language, which the
+  library cannot see. Pass it to `WithUILocale`, or the profile sends ru.
 - sec-ch-ua-platform is the only client hint value that was not read from
   Chromium source. The code branch that produces it is confirmed. The Windows
   spelling is not confirmed.

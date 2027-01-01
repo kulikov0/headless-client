@@ -14,7 +14,7 @@ usage() {
 usage:
   stand.sh build [--chrome VERSION --sha256 HASH]
   stand.sh run [--secs N] [--url URL] [--keep-profile] [--component-update] [--browser-flags FLAGS]
-               [--out DIR] [--no-browser]
+               [--browser-env NAME=VALUE]... [--out DIR] [--no-browser]
                [--role NAME:PATH]... [--role-args NAME:ARGS]... [--file PATH]...
   stand.sh diff DIR [wirediff args]
   stand.sh down
@@ -101,6 +101,7 @@ case ${1:-} in
     keep_profile=
     component_update=
     browser_flags=
+    browser_env=
     declare -A role_binaries=()
     declare -A role_arguments=()
     role_names=()
@@ -124,6 +125,11 @@ case ${1:-} in
         --keep-profile) keep_profile=--keep-profile; shift ;;
         --component-update) component_update=--component-update; shift ;;
         --browser-flags) browser_flags="-- $2"; shift 2 ;;
+        --browser-env)
+          [ "${2#*=}" != "$2" ] || { echo "--browser-env wants NAME=VALUE, got $2" >&2; exit 1; }
+          [ "${2#*\'}" = "$2" ] || { echo "--browser-env values cannot hold a single quote: $2" >&2; exit 1; }
+          browser_env+=" --env '$2'"
+          shift 2 ;;
         *) usage ;;
       esac
     done
@@ -151,7 +157,7 @@ case ${1:-} in
     if [ "$browser" -eq 1 ]; then
       in_container_detached /stand/display.sh "$display" "$vnc_port" "$web_port"
       sleep 2
-      roles+=("browser=/stand/chrome.sh --display $display --url '$url' $keep_profile $component_update $browser_flags")
+      roles+=("browser=/stand/chrome.sh --display $display --url '$url' $keep_profile $component_update$browser_env $browser_flags")
     fi
     for name in ${role_names[@]+"${role_names[@]}"}; do
       binary=${role_binaries[$name]}

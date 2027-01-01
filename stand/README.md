@@ -75,6 +75,7 @@ port, set the `HC_STAND_WEB_PORT` environment variable.
 | `--role-args NAME:ARGS` | Command-line arguments for a role. Repeatable. |
 | `--file PATH` | Copy a file into the container at `/stand/files/<basename>`. Repeatable. Use it for cookie files and other inputs. |
 | `--browser-flags FLAGS` | Extra command-line flags for Chrome. |
+| `--browser-env NAME=VALUE` | Set an environment variable for Chrome, such as `LANGUAGE=de` for the UI language. Repeatable. |
 | `--keep-profile` | Reuse the browser profile from the previous run instead of deleting it. |
 | `--component-update` | Let Chrome fetch its components and a variations seed, as an installed Chrome does. By default the stand blocks both. |
 | `--no-browser` | Do not start the browser. Requires at least one `--role`. |

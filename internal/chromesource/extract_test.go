@@ -185,6 +185,84 @@ func TestCaptureListsEachMatchOnce(t *testing.T) {
 	}
 }
 
+func TestCaptureJoinsSeveralGroups(t *testing.T) {
+	source := `EXPECT_EQ("en-US,en", HttpUtil::ExpandLanguageList("en-US"));
+  EXPECT_EQ("en-US,en,fr",
+            HttpUtil::ExpandLanguageList("en-US, fr"));`
+	got := mustExtract(t, Anchor{Kind: KindCapture, Symbol: `(?s)EXPECT_EQ\(\s*"([^"]*)",\s*HttpUtil::ExpandLanguageList\(\s*"([^"]*)"\s*\)\s*\)`}, source, defines{})
+	if want := []string{"en-US,en\ten-US", "en-US,en,fr\ten-US, fr"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestGNListReadsTheAssignmentOnly(t *testing.T) {
+	source := `pseudolocales = [ "ar-XB", "en-XA" ]
+all_chrome_locales =
+    [
+      "af",
+      "sr-Latn",  # "-b+sr+Latn" in .xml
+    ] + pseudolocales
+if (is_ios) {
+  all_chrome_locales -= [ "af" ]
+}`
+	got := mustExtract(t, Anchor{Kind: KindGNList, Symbol: "all_chrome_locales"}, source, defines{})
+	if want := []string{"af", "sr-Latn"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestRegionStringsSkipComments(t *testing.T) {
+	source := `constexpr auto kAcceptLanguageList = std::to_array<LanguageTag>({
+    GetKnownLanguageTag("af"),  // "Afrikaans"
+#if BUILDFLAG(ENABLE_PSEUDOLOCALES)
+    GetKnownLanguageTag("ar-XB"),
+#endif
+});
+constexpr auto kOther = std::to_array<LanguageTag>({GetKnownLanguageTag("zz")});`
+	got := mustExtract(t, Anchor{Kind: KindRegionStrings, Symbol: `kAcceptLanguageList\s*=`}, source, defines{})
+	if want := []string{"af", "ar-XB"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestGRDMessageFallsBackToTheSourceText(t *testing.T) {
+	grd := `<outputs>
+    <output filename="components_locale_settings_de.pak" type="data_package" lang="de" />
+    <output filename="components_locale_settings_ms.pak" type="data_package" lang="ms" />
+    <output filename="components_locale_settings_nb.pak" type="data_package" lang="no" />
+    <output filename="components_locale_settings_ur.pak" type="data_package" lang="ur" />
+  </outputs>
+  <translations>
+    <file path="strings/components_locale_settings_de.xtb" lang="de" />
+    <file path="strings/components_locale_settings_ms.xtb" lang="ms" />
+    <file path="strings/components_locale_settings_nb.xtb" lang="no" />
+  </translations>
+  <message name="IDS_ACCEPT_LANGUAGES" use_name_for_id="true">
+    en-US,en
+  </message>`
+	files := map[string]string{
+		"components/strings/components_locale_settings_de.xtb": `<translation id="IDS_ACCEPT_LANGUAGES">de-DE,de,en-US,en</translation>`,
+		"components/strings/components_locale_settings_ms.xtb": `<translationbundle lang="ms">
+</translationbundle>`,
+		"components/strings/components_locale_settings_nb.xtb": `<translation id="IDS_ACCEPT_LANGUAGES">nb-NO,nb,no,nn,en-US,en</translation>`,
+	}
+	read := func(path string) ([]byte, error) { return []byte(files[path]), nil }
+	got, err := extractGRDMessage(read, "components/components_locale_settings.grd", grd, "IDS_ACCEPT_LANGUAGES")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"de=de-DE,de,en-US,en", "ms=en-US,en", "nb=nb-NO,nb,no,nn,en-US,en", "ur=en-US,en"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	branches := grd + `<if expr="is_ios"><then>
+    <output filename="components_locale_settings_de.pak" type="data_package" lang="ms" />
+  </then></if>`
+	if _, err := extractGRDMessage(read, "components/components_locale_settings.grd", branches, "IDS_ACCEPT_LANGUAGES"); err == nil {
+		t.Fatal("a pak locale with two values in two branches extracted one of them")
+	}
+}
+
 func TestCommentsInsideLiteralsAreKept(t *testing.T) {
 	strings := mustExtract(t, Anchor{Kind: KindStringList, Symbol: "kLinks"},
 		`const std::vector<std::string> kLinks = {"https://example.com/a", /* x */ "plain", R"(a "quoted" */* b)"};`, defines{})

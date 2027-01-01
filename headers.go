@@ -56,7 +56,10 @@ var chromeDestHeaders = map[RequestDest][]headerValue{
 func (p Profile) Headers(dest RequestDest) http.Header {
 	header := http.Header{}
 	header.Set("User-Agent", p.userAgent)
-	header.Set("Accept-Language", p.acceptLanguage)
+	// Chrome sends no Accept-Language for an empty language list.
+	if p.acceptLanguage != "" {
+		header.Set("Accept-Language", p.acceptLanguage)
+	}
 	if dest != DestWebSocket {
 		header.Set("sec-ch-ua", p.clientHintBrands)
 		header.Set("sec-ch-ua-mobile", p.clientHintMobile)

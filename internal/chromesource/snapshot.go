@@ -47,7 +47,12 @@ func Build(source *Source, anchors []Anchor) (*Snapshot, error) {
 		if scope, ok := gateScope(anchor, string(text)); ok {
 			read[anchor.Path] = append(read[anchor.Path], scope)
 		}
-		values, err := extract(anchor, text, table)
+		var values []string
+		if anchor.Kind == KindGRDMessage {
+			values, err = extractGRDMessage(func(path string) ([]byte, error) { return source.Read(anchor.Repo, path) }, anchor.Path, string(text), anchor.Symbol)
+		} else {
+			values, err = extract(anchor, text, table)
+		}
 		if err != nil {
 			snapshot.Missing[anchor.Name] = err.Error()
 			continue

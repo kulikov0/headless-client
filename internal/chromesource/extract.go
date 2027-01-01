@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -31,6 +32,9 @@ const (
 	KindCalls
 	KindLines
 	KindCapture
+	KindGNList
+	KindRegionStrings
+	KindGRDMessage
 	KindRegion
 	KindFile
 )
@@ -71,6 +75,9 @@ var (
 	escapedByte   = regexp.MustCompile(`\\x([0-9a-fA-F]{2})`)
 	identifier    = regexp.MustCompile(`[A-Za-z_]\w*`)
 	versionField  = regexp.MustCompile(`(?m)^(MAJOR|MINOR|BUILD|PATCH)=(\d+)$`)
+	gnString      = regexp.MustCompile(`"([^"]*)"`)
+	grdPak        = regexp.MustCompile(`<output filename="[^"]*_([^"_]+)\.pak" type="data_package" lang="([^"]+)"`)
+	grdXTB        = regexp.MustCompile(`<file path="([^"]+\.xtb)" lang="([^"]+)"`)
 )
 
 // extract fails on an empty result as on an unmatched anchor, so every lost
@@ -128,6 +135,14 @@ func extractKind(anchor Anchor, source string, table defines) ([]string, error) 
 		return extractLines(source, anchor.Symbol)
 	case KindCapture:
 		return extractCapture(source, anchor.Symbol)
+	case KindGNList:
+		return extractGNList(source, anchor.Symbol)
+	case KindRegionStrings:
+		region, err := Region(source, anchor.Symbol)
+		if err != nil {
+			return nil, err
+		}
+		return stringLiterals(region), nil
 	case KindRegion:
 		region, err := Region(source, anchor.Symbol)
 		if err != nil {
@@ -288,6 +303,81 @@ func extractStringList(source, name string) ([]string, error) {
 	}
 
 	return out, nil
+}
+
+// extractGRDMessage reads a grit message for every pak locale of a .grd: its
+// translation in the .xtb of the pak's language, or the message itself for a
+// language without one, as grit falls back to the source text.
+func extractGRDMessage(read func(path string) ([]byte, error), grdPath, grd, name string) ([]string, error) {
+	message := regexp.MustCompile(`(?s)<message name="` + regexp.QuoteMeta(name) + `"[^>]*>\s*(.*?)\s*</message>`).FindStringSubmatch(grd)
+	if message == nil {
+		return nil, fmt.Errorf("no message %s", name)
+	}
+	translation := regexp.MustCompile(`<translation id="` + regexp.QuoteMeta(name) + `">([^<]*)</translation>`)
+	translated := map[string]string{}
+	for _, file := range grdXTB.FindAllStringSubmatch(grd, -1) {
+		data, err := read(path.Join(path.Dir(grdPath), file[1]))
+		if err != nil {
+			return nil, err
+		}
+		if match := translation.FindSubmatch(data); match != nil {
+			translated[file[2]] = string(match[1])
+		}
+	}
+	// The regexes do not evaluate <if expr> blocks, so a locale whose branches
+	// give it two values fails instead of taking one by chance.
+	values := map[string]string{}
+	var out []string
+	for _, pak := range grdPak.FindAllStringSubmatch(grd, -1) {
+		value, ok := translated[pak[2]]
+		if !ok {
+			value = message[1]
+		}
+		if other, seen := values[pak[1]]; seen {
+			if other != value {
+				return nil, fmt.Errorf("%s packs %s twice, as %q and %q", grdPath, pak[1], other, value)
+			}
+			continue
+		}
+		values[pak[1]] = value
+		out = append(out, pak[1]+"="+value)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no data_package output")
+	}
+	slices.Sort(out)
+
+	return out, nil
+}
+
+// extractGNList reads the string literals of a GN list assignment,
+// `name = [ ... ]`, and not its `+=` or `-=` updates.
+func extractGNList(source, name string) ([]string, error) {
+	location := regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(name) + `\s*=\s*\[`).FindStringIndex(source)
+	if location == nil {
+		return nil, fmt.Errorf("no %s", name)
+	}
+	end := matching(source, location[1]-1)
+	if end < 0 {
+		return nil, fmt.Errorf("unbalanced %s", name)
+	}
+
+	return gnStrings(source[location[1]:end]), nil
+}
+
+// gnStrings reads the string literals of GN code, skipping # comments.
+func gnStrings(source string) []string {
+	var out []string
+	for _, line := range strings.Split(source, "\n") {
+		if comment := strings.IndexByte(line, '#'); comment >= 0 {
+			line = line[:comment]
+		}
+		for _, match := range gnString.FindAllStringSubmatch(line, -1) {
+			out = append(out, match[1])
+		}
+	}
+
+	return out
 }
 
 func extractFeatures(source string) ([]string, error) {
@@ -612,11 +702,12 @@ func extractLines(source, pattern string) ([]string, error) {
 	return out, nil
 }
 
+// extractCapture joins the groups of a pattern with more than one with a tab.
 func extractCapture(source, pattern string) ([]string, error) {
 	var out []string
 	for _, match := range regexp.MustCompile(pattern).FindAllStringSubmatch(source, -1) {
-		if !slices.Contains(out, match[1]) {
-			out = append(out, match[1])
+		if value := strings.Join(match[1:], "\t"); !slices.Contains(out, value) {
+			out = append(out, value)
 		}
 	}
 	if len(out) == 0 {
