@@ -67,24 +67,54 @@ for role in "${roles[@]}"; do
 done
 sleep 1
 
+# A job started with & has SIGINT ignored, and bash and Go keep it so.
 runners=()
 for role in "${roles[@]}"; do
-  limit=()
-  [ "$timeout_secs" -gt 0 ] && limit=(timeout --signal=INT "${timeout_secs}s")
   SSLKEYLOGFILE="/stand/keylog/$role.log" \
-    ip netns exec "$role" "${limit[@]}" bash -lc "${commands[$role]}" >"$out/$role.stdout.log" 2>&1 &
+    setsid env --default-signal=INT ip netns exec "$role" bash -lc "${commands[$role]}" >"$out/$role.stdout.log" 2>&1 &
   runners+=("$!")
 done
 
-stop() {
+running() {
   for pid in "${runners[@]}"; do
-    kill -INT "$pid" 2>/dev/null || true
+    kill -0 -- "-$pid" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+stopping=0
+# Chrome answers INT with AttemptExit, which a beforeunload dialog holds open,
+# and TERM with SessionEnding, which skips it. Each process gets one signal per
+# step: Chrome dies on a second one.
+stop() {
+  [ "$stopping" -eq 0 ] || return 0
+  stopping=1
+  for signal in INT TERM KILL; do
+    [ "$signal" = INT ] || echo "capture: roles still running, sending $signal" >&2
+    for pid in "${runners[@]}"; do
+      kill "-$signal" -- "-$pid" 2>/dev/null || true
+    done
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      running || return 0
+      sleep 1
+    done
   done
 }
 trap 'stop' TERM INT
 
+if [ "$timeout_secs" -gt 0 ]; then
+  for _ in $(seq 1 "$timeout_secs"); do
+    running || break
+    sleep 1
+  done
+  stop
+fi
+
+# A trapped signal interrupts wait while the role still runs.
 for pid in "${runners[@]}"; do
-  wait "$pid" || true
+  while kill -0 "$pid" 2>/dev/null; do
+    wait "$pid" || true
+  done
 done
 
 sleep 1
