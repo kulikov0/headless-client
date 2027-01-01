@@ -266,8 +266,9 @@ marshal the ClientHello, so the value set here reaches the wire.
 
 Without the patch the handshake still completes against some servers, but JA4
 reports the connection as t rather than q, because the transport parameters
-extension is empty. That difference only shows on the wire, so the check is a
-stand capture rather than a unit test.
+extension is empty. The loopback QUIC handshake in
+TestDialsRejectAnUntrustedCertificate fails without it, since the quic server
+requires initial_source_connection_id.
 
 ## chromequic-chaos-protection.patch
 

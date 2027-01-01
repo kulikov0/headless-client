@@ -154,7 +154,9 @@ connection. `KeepAlivePeriod` and `MaxIdleTimeout` set the matching QUIC timers.
 `KeyLogWriter` receives the QUIC session keys.
 
 `QUICConfig` returns the TLS config and the QUIC config without dialing. Use it
-when the caller builds its own transport.
+when the caller builds its own transport. It does not default `ServerName`:
+without `InsecureSkipVerify`, set it unless the dial gives quic-go a host name,
+or the certificate check fails.
 
 Chrome sends two different QUIC ClientHellos. `Transport` selects which one to
 send. A server sees a different fingerprint for each.

@@ -106,6 +106,9 @@ func libraryQUICPrints(t *testing.T, transport QUICTransport, count int) []wire.
 		}
 		cancel()
 		<-done
+		if hello.ServerName != "www.example.com" {
+			t.Fatalf("the quic hello names %q, QUICOptions.ServerName is www.example.com", hello.ServerName)
+		}
 		prints = append(prints, hello.Print())
 	}
 

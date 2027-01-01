@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kulikov0/headless-client/quic"
 	utls "github.com/refraction-networking/utls"
 )
 
@@ -52,7 +53,7 @@ func testChain(t *testing.T) (root, intermediate, leaf *x509.Certificate) {
 	intermediate = issue(t, authority(2, "test intermediate"), root, intermediateKey, rootKey)
 	leaf = issue(t, &x509.Certificate{
 		SerialNumber: big.NewInt(3), Subject: pkix.Name{CommonName: "www.example.com"}, DNSNames: []string{"www.example.com"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}, intermediate, leafKey, intermediateKey)
 
@@ -82,6 +83,10 @@ func TestALeafAloneVerifiesWhenItsIssuerIsATrustAnchor(t *testing.T) {
 	if err := verifyWithTrustAnchors(state, roots); err == nil {
 		t.Fatal("a certificate for another host verified")
 	}
+	state.ServerName = ""
+	if err := verifyWithTrustAnchors(state, roots); err == nil {
+		t.Fatal("a certificate verified without a server name, so for any host")
+	}
 
 	chromeTrustAnchorPool = x509.NewCertPool()
 	chromeTrustAnchorPool.AddCert(root)
@@ -89,6 +94,28 @@ func TestALeafAloneVerifiesWhenItsIssuerIsATrustAnchor(t *testing.T) {
 	state.ServerName = "www.example.com"
 	if err := verifyWithTrustAnchors(state, x509.NewCertPool()); err == nil {
 		t.Fatal("an anchor alone made a chain verify; anchors are intermediates, the root must be trusted by the caller")
+	}
+}
+
+func TestAnIPAddressIsVerifiedAgainstTheCertificate(t *testing.T) {
+	root, intermediate, leaf := testChain(t)
+	saved := chromeTrustAnchorPool
+	defer func() { chromeTrustAnchorPool = saved }()
+	chromeTrustAnchorPool = x509.NewCertPool()
+	chromeTrustAnchorPool.AddCert(intermediate)
+	// utls gives an empty ServerName for an IP address.
+	state := utls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}}
+	for address, valid := range map[string]bool{"127.0.0.1": true, "127.0.0.2": false} {
+		config := chromeTLSConfig(address, false, nil)
+		config.RootCAs = x509.NewCertPool()
+		config.RootCAs.AddCert(root)
+		err := config.VerifyConnection(state)
+		if valid && err != nil {
+			t.Fatalf("a certificate for %s was rejected for that address: %v", address, err)
+		}
+		if !valid && err == nil {
+			t.Fatalf("a certificate for 127.0.0.1 verified for %s", address)
+		}
 	}
 }
 
@@ -118,14 +145,46 @@ func TestQUICConfigVerifiesALeafAgainstTheTrustAnchors(t *testing.T) {
 	if err := tlsConfig.VerifyConnection(state); err != nil {
 		t.Fatalf("the QUIC config rejected a leaf whose issuer is a trust anchor: %v", err)
 	}
+	// quic-go names the host on its own clone of a config without ServerName.
+	unnamed, _ := ChromeWindows.QUICConfig(QUICOptions{})
+	unnamed.RootCAs = tlsConfig.RootCAs
+	if err := unnamed.VerifyConnection(state); err != nil {
+		t.Fatalf("a QUIC config without ServerName rejected the host quic-go dialed: %v", err)
+	}
 	tlsConfig.RootCAs = x509.NewCertPool()
 	if err := tlsConfig.VerifyConnection(state); err == nil {
 		t.Fatal("the QUIC config accepted a chain that ends at no trusted root")
 	}
 }
 
-func TestTCPDialsRejectAnUntrustedCertificate(t *testing.T) {
+// untrustedQUICServer serves QUIC with a self-signed certificate for
+// www.example.com.
+func untrustedQUICServer(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), DNSNames: []string{"www.example.com"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+	}
+	certificate := issue(t, template, template, key, key)
+	listener, err := quic.ListenAddr("127.0.0.1:0", &utls.Config{
+		Certificates: []utls.Certificate{{Certificate: [][]byte{certificate.Raw}, PrivateKey: key}},
+		NextProtos:   []string{"h3"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+
+	return listener.Addr().String()
+}
+
+func TestDialsRejectAnUntrustedCertificate(t *testing.T) {
 	address, _ := countingTLSServer(t, false, func(http.ResponseWriter, *http.Request) {})
+	quicAddress := untrustedQUICServer(t)
 	dials := map[string]func(TLSOptions) error{
 		"Transport": func(options TLSOptions) error {
 			response, err := (&http.Client{Transport: ChromeWindows.Transport(options)}).Get("https://example.com/")
@@ -141,6 +200,15 @@ func TestTCPDialsRejectAnUntrustedCertificate(t *testing.T) {
 			}
 			return err
 		},
+		"DialQUIC": func(options TLSOptions) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			connection, err := ChromeWindows.DialQUIC(ctx, quicAddress, QUICOptions{ServerName: "www.example.com", InsecureSkipVerify: options.InsecureSkipVerify})
+			if err == nil {
+				connection.CloseWithError(0, "")
+			}
+			return err
+		},
 	}
 	for name, dial := range dials {
 		options := TLSOptions{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -148,7 +216,7 @@ func TestTCPDialsRejectAnUntrustedCertificate(t *testing.T) {
 		}}
 		var unknown x509.UnknownAuthorityError
 		if err := dial(options); !errors.As(err, &unknown) {
-			t.Fatalf("%s took a self-signed certificate without InsecureSkipVerify: %v", name, err)
+			t.Fatalf("%s to a self-signed server without InsecureSkipVerify returned %v, want an unknown authority error", name, err)
 		}
 		options.InsecureSkipVerify = true
 		if err := dial(options); err != nil {

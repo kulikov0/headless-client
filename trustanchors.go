@@ -103,6 +103,11 @@ func insertBeforeTrailingGREASE(extensions []utls.TLSExtension, extension utls.T
 // up to it, so verification needs them; they serve as intermediates and the
 // chain still has to end at a root the system trusts.
 func verifyWithTrustAnchors(state utls.ConnectionState, roots *x509.CertPool) error {
+	// x509 skips the host check for an empty name, and the InsecureSkipVerify
+	// this verifier stands behind turns off utls's own demand for one.
+	if state.ServerName == "" {
+		return errors.New("headless: no server name to verify the certificate against")
+	}
 	if len(state.PeerCertificates) == 0 {
 		return errors.New("headless: the server sent no certificate")
 	}
@@ -129,6 +134,10 @@ func chromeTLSConfig(serverName string, insecureSkipVerify bool, keyLog io.Write
 	config := &utls.Config{ServerName: serverName, KeyLogWriter: keyLog, InsecureSkipVerify: true, Time: boringSSLTime}
 	if !insecureSkipVerify {
 		config.VerifyConnection = func(state utls.ConnectionState) error {
+			// utls leaves an IP address out of the state's ServerName.
+			if state.ServerName == "" {
+				state.ServerName = config.ServerName
+			}
 			return verifyWithTrustAnchors(state, config.RootCAs)
 		}
 	}
