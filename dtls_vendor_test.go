@@ -25,6 +25,13 @@ type recordingPacketConn struct {
 	sizes []int
 }
 
+type dtlsLoopbackResult struct {
+	clientHello         handshake.MessageClientHello
+	serverHello         handshake.MessageServerHello
+	serverHelloHooked   bool
+	clientDatagramSizes []int
+}
+
 func (conn *recordingPacketConn) WriteTo(payload []byte, address net.Addr) (int, error) {
 	conn.mutex.Lock()
 	conn.sizes = append(conn.sizes, len(payload))
@@ -38,13 +45,6 @@ func (conn *recordingPacketConn) writtenSizes() []int {
 	defer conn.mutex.Unlock()
 
 	return slices.Clone(conn.sizes)
-}
-
-type dtlsLoopbackResult struct {
-	clientHello         handshake.MessageClientHello
-	serverHello         handshake.MessageServerHello
-	serverHelloHooked   bool
-	clientDatagramSizes []int
 }
 
 func runDTLSLoopback(

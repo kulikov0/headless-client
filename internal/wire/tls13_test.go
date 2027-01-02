@@ -22,6 +22,13 @@ type recordingConn struct {
 	written bytes.Buffer
 }
 
+type connection struct {
+	client, server []byte
+	keys           Keys
+	clientHello    *Hello
+	serverHello    *Hello
+}
+
 func (c *recordingConn) Write(b []byte) (int, error) {
 	c.mu.Lock()
 	c.written.Write(b)
@@ -53,13 +60,6 @@ func selfSignedCertificate(t *testing.T) tls.Certificate {
 		t.Fatalf("create certificate: %v", err)
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
-}
-
-type connection struct {
-	client, server []byte
-	keys           Keys
-	clientHello    *Hello
-	serverHello    *Hello
 }
 
 func handshakeAndSend(t *testing.T, config *tls.Config, messages [][]byte) connection {

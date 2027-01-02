@@ -33,13 +33,6 @@ const (
 	maxReasonableHelloLength = 1 << 16
 )
 
-var (
-	ErrNotHandshake = errors.New("wire: not a handshake record")
-	ErrNotHello     = errors.New("wire: not a client or server hello")
-	ErrTruncated    = errors.New("wire: record truncated")
-	ErrFragmented   = errors.New("wire: handshake message is fragmented")
-)
-
 type HelloKind string
 
 const (
@@ -83,6 +76,27 @@ type Hello struct {
 	Raw                 []byte               `json:"raw"`
 }
 
+type DTLSFragment struct {
+	MessageType uint8
+	MessageSeq  uint16
+	Length      uint32
+	Offset      uint32
+	FragmentLen uint32
+	Body        []byte
+}
+
+type byteReader struct {
+	buf []byte
+	pos int
+}
+
+var (
+	ErrNotHandshake = errors.New("wire: not a handshake record")
+	ErrNotHello     = errors.New("wire: not a client or server hello")
+	ErrTruncated    = errors.New("wire: record truncated")
+	ErrFragmented   = errors.New("wire: handshake message is fragmented")
+)
+
 func (h *Hello) IsDTLS() bool {
 	return h.Kind == HelloDTLSClient || h.Kind == HelloDTLSServer
 }
@@ -116,15 +130,6 @@ func (h *Hello) ExtensionTypes() []uint16 {
 		types[i] = extension.Type
 	}
 	return types
-}
-
-type DTLSFragment struct {
-	MessageType uint8
-	MessageSeq  uint16
-	Length      uint32
-	Offset      uint32
-	FragmentLen uint32
-	Body        []byte
 }
 
 func (f *DTLSFragment) IsHello() bool {
@@ -488,11 +493,6 @@ func uint16List(buf []byte) []uint16 {
 		values = append(values, binary.BigEndian.Uint16(buf[i:i+2]))
 	}
 	return values
-}
-
-type byteReader struct {
-	buf []byte
-	pos int
 }
 
 func (r *byteReader) remaining() int {

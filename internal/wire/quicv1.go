@@ -24,18 +24,6 @@ const (
 	quicFrameAckHigh = 0x03
 )
 
-// RFC 9001 section 5.2, the version 1 initial salt.
-var quicInitialSaltV1 = []byte{
-	0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17,
-	0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a,
-}
-
-var (
-	ErrNotQUICInitial  = errors.New("wire: not a quic initial packet")
-	ErrQUICVersion     = errors.New("wire: unsupported quic version")
-	ErrQUICUnprotected = errors.New("wire: quic header protection removal failed")
-)
-
 type QUICCryptoChunk struct {
 	Offset uint64
 	Data   []byte
@@ -49,6 +37,23 @@ type QUICInitial struct {
 	Crypto     []QUICCryptoChunk
 	Rest       []byte
 }
+
+type QUICTransportParam struct {
+	ID    uint64 `json:"id"`
+	Value string `json:"value"`
+}
+
+// RFC 9001 section 5.2, the version 1 initial salt.
+var quicInitialSaltV1 = []byte{
+	0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17,
+	0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a,
+}
+
+var (
+	ErrNotQUICInitial  = errors.New("wire: not a quic initial packet")
+	ErrQUICVersion     = errors.New("wire: unsupported quic version")
+	ErrQUICUnprotected = errors.New("wire: quic header protection removal failed")
+)
 
 // ParseQUICInitial decrypts one Initial packet. Initial packets are protected with
 // keys derived from the destination connection id, which travels in the clear, so
@@ -127,11 +132,6 @@ func ParseQUICInitial(datagram []byte) (*QUICInitial, error) {
 		return nil, err
 	}
 	return initial, nil
-}
-
-type QUICTransportParam struct {
-	ID    uint64 `json:"id"`
-	Value string `json:"value"`
 }
 
 // IsGREASE reports whether the parameter is one of the reserved values a client

@@ -9,6 +9,15 @@ import (
 	"strings"
 )
 
+const (
+	extPadding        = 0x0015
+	extSessionTicket  = 0x0023
+	extPreSharedKey   = 0x0029
+	extEarlyData      = 0x002a
+	extEncryptedHello = 0xfe0d
+	quicVersionInfo   = 0x11
+)
+
 // Print is a client hello with every per-connection value replaced by a marker,
 // so two hellos from one client build compare equal and another client's do not.
 // VersionInformation and ECHPayloadLength are kept apart because the client
@@ -33,21 +42,32 @@ type Print struct {
 	ECHPayloadLength    int               `json:"-"`
 }
 
+// CaptureFixture holds the distinct prints of the browser role of captures of
+// one build, written by wirediff -fingerprint and read by the library's capture
+// tests.
+type CaptureFixture struct {
+	Browser      string      `json:"browser"`
+	Captures     []string    `json:"captures"`
+	TLS          HelloPrints `json:"tls"`
+	QUIC         HelloPrints `json:"quic"`
+	WebTransport HelloPrints `json:"webtransport"`
+}
+
+// HelloPrints holds one transport's prints, apart for fresh and resumed
+// connections, and the sets of the values Print keeps apart.
+type HelloPrints struct {
+	Fresh             []Print  `json:"fresh"`
+	Resumed           []Print  `json:"resumed,omitempty"`
+	VersionLayouts    []string `json:"versionLayouts,omitempty"`
+	ECHPayloadLengths []int    `json:"echPayloadLengths,omitempty"`
+}
+
 // fixedTransportParameters keep one value per client build; any other
 // parameter, such as initial_round_trip_time, prints as present.
 var fixedTransportParameters = map[uint64]bool{
 	0x01: true, 0x03: true, 0x04: true, 0x05: true, 0x06: true, 0x07: true, 0x08: true, 0x09: true,
 	0x0a: true, 0x0b: true, 0x0c: true, 0x0e: true, 0x0f: true, 0x20: true, 0x3128: true,
 }
-
-const (
-	extPadding        = 0x0015
-	extSessionTicket  = 0x0023
-	extPreSharedKey   = 0x0029
-	extEarlyData      = 0x002a
-	extEncryptedHello = 0xfe0d
-	quicVersionInfo   = 0x11
-)
 
 // Bodies with per-connection values, or printed by their own rule.
 var printedApart = map[uint16]bool{
@@ -243,26 +263,6 @@ func sortedKeys(values map[string]string) []string {
 	slices.Sort(keys)
 
 	return keys
-}
-
-// CaptureFixture holds the distinct prints of the browser role of captures of
-// one build, written by wirediff -fingerprint and read by the library's capture
-// tests.
-type CaptureFixture struct {
-	Browser      string      `json:"browser"`
-	Captures     []string    `json:"captures"`
-	TLS          HelloPrints `json:"tls"`
-	QUIC         HelloPrints `json:"quic"`
-	WebTransport HelloPrints `json:"webtransport"`
-}
-
-// HelloPrints holds one transport's prints, apart for fresh and resumed
-// connections, and the sets of the values Print keeps apart.
-type HelloPrints struct {
-	Fresh             []Print  `json:"fresh"`
-	Resumed           []Print  `json:"resumed,omitempty"`
-	VersionLayouts    []string `json:"versionLayouts,omitempty"`
-	ECHPayloadLengths []int    `json:"echPayloadLengths,omitempty"`
 }
 
 // Add files a hello's print under its variant and its per-connection values

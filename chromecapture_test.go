@@ -25,6 +25,8 @@ import (
 	"github.com/kulikov0/headless-client/internal/wire"
 )
 
+var echGREASEPayload = regexp.MustCompile(`(\d+) \* random_size\((\d+) / \d+, (\d+) / \d+\)`)
+
 func measuredCapture(t *testing.T) wire.CaptureFixture {
 	t.Helper()
 	matches, err := filepath.Glob(filepath.Join("testdata", "chromecapture", measuredChromeVersion+".*.json"))
@@ -227,8 +229,6 @@ func TestResumedTicketAgeCountsWholeSecondsLikeBoringSSL(t *testing.T) {
 		}
 	}
 }
-
-var echGREASEPayload = regexp.MustCompile(`(\d+) \* random_size\((\d+) / \d+, (\d+) / \d+\)`)
 
 // boringSSLECHPayloadLengths is the set BoringSSL draws the GREASE ECH payload
 // length from, read off the snapshot, plus the AES-128-GCM tag.

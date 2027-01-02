@@ -67,6 +67,10 @@ var helloFields = []helloField{
 	{"transport parameters", renderTransportParameters},
 }
 
+// perConnection fields change on every Chrome connection by design, so they
+// show the first hello and the stability verdicts judge them.
+var perConnection = map[string]bool{"ja4": true, "extension order": true}
+
 func renderExtensionBodies(hello *wire.Hello) string {
 	return renderMap(hello.Print().Bodies)
 }
@@ -426,10 +430,6 @@ func distinctValues(hellos []*wire.Hello, key func(*wire.Hello) string) []string
 
 	return values
 }
-
-// perConnection fields change on every Chrome connection by design, so they
-// show the first hello and the stability verdicts judge them.
-var perConnection = map[string]bool{"ja4": true, "extension order": true}
 
 func diff(writer *tabwriter.Writer, left, right *group) {
 	for _, field := range helloFields {

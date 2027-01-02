@@ -75,11 +75,7 @@ func LanguageTablesGo(version string, locales []LocaleLanguages, languages []str
 		}
 		fmt.Fprintf(&out, "\t%s Locale = %q\n", goName, locale.Locale)
 	}
-	fmt.Fprintf(&out, ")\n\nvar localeLanguages = map[Locale]string{\n")
-	for _, locale := range locales {
-		fmt.Fprintf(&out, "\tLocale%s: %q,\n", GoName(locale.Locale), locale.Languages)
-	}
-	fmt.Fprintf(&out, "}\n\n// The languages Chrome %s's language settings accept.\nconst (\n", version)
+	fmt.Fprintf(&out, ")\n\n// The languages Chrome %s's language settings accept.\nconst (\n", version)
 	for _, language := range languages {
 		goName, err := name("Language", language)
 		if err != nil {
@@ -87,7 +83,11 @@ func LanguageTablesGo(version string, locales []LocaleLanguages, languages []str
 		}
 		fmt.Fprintf(&out, "\t%s Language = %q\n", goName, language)
 	}
-	fmt.Fprintf(&out, ")\n\nvar acceptedLanguages = map[Language]bool{\n")
+	fmt.Fprintf(&out, ")\n\nvar localeLanguages = map[Locale]string{\n")
+	for _, locale := range locales {
+		fmt.Fprintf(&out, "\tLocale%s: %q,\n", GoName(locale.Locale), locale.Languages)
+	}
+	fmt.Fprintf(&out, "}\n\nvar acceptedLanguages = map[Language]bool{\n")
 	for _, language := range languages {
 		fmt.Fprintf(&out, "\tLanguage%s: true,\n", GoName(language))
 	}

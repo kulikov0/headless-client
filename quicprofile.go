@@ -14,13 +14,6 @@ import (
 	"github.com/kulikov0/headless-client/quic"
 )
 
-type QUICTransport int
-
-const (
-	QUICWebTransport QUICTransport = iota
-	QUICHTTP3
-)
-
 const (
 	quicInitialPacketSize                  = 1250
 	quicConnectionIDLength                 = 0
@@ -34,6 +27,30 @@ const (
 	quicGoogleConnectionOptionsParameterID = 0x3128
 	quicChosenVersion                      = 1
 )
+
+type QUICTransport int
+
+const (
+	QUICWebTransport QUICTransport = iota
+	QUICHTTP3
+)
+
+type chromeGroup struct {
+	id       utls.CurveID
+	keyShare bool
+}
+
+type QUICOptions struct {
+	Transport          QUICTransport
+	ServerName         string
+	ALPN               []string
+	InsecureSkipVerify bool
+	// Deprecated: datagrams are always on, as in Chrome.
+	EnableDatagrams bool
+	KeepAlivePeriod time.Duration
+	MaxIdleTimeout  time.Duration
+	KeyLogWriter    io.Writer
+}
 
 var (
 	boringSSLDefaultSignatureAlgorithms = []utls.SignatureScheme{
@@ -49,11 +66,6 @@ var (
 	}
 	chromeGoogleConnectionOptions = []byte("ORIG")
 )
-
-type chromeGroup struct {
-	id       utls.CurveID
-	keyShare bool
-}
 
 func boringSSLDefaultKeyShares(groups []utls.CurveID) []utls.CurveID {
 	shares := []utls.CurveID{groups[0]}
@@ -140,18 +152,6 @@ func chromeQUICTransportParameters(transport QUICTransport) map[uint64][]byte {
 	}
 
 	return parameters
-}
-
-type QUICOptions struct {
-	Transport          QUICTransport
-	ServerName         string
-	ALPN               []string
-	InsecureSkipVerify bool
-	// Deprecated: datagrams are always on, as in Chrome.
-	EnableDatagrams bool
-	KeepAlivePeriod time.Duration
-	MaxIdleTimeout  time.Duration
-	KeyLogWriter    io.Writer
 }
 
 func (o QUICOptions) alpn() []string {

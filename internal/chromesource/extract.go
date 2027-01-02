@@ -39,10 +39,6 @@ const (
 	KindFile
 )
 
-func (k Kind) watched() bool {
-	return k == KindRegion || k == KindFile
-}
-
 type Anchor struct {
 	Name   string
 	Repo   Repo
@@ -54,12 +50,10 @@ type Anchor struct {
 
 type defines map[string]uint64
 
-func (d defines) resolve(token string) string {
-	if value, ok := d[token]; ok {
-		return fmt.Sprintf("0x%04x %s", value, token)
-	}
-
-	return token
+// TrustAnchor is one root store entry that carries a trust anchor ID.
+type TrustAnchor struct {
+	ID     []byte
+	SHA256 string
 }
 
 var (
@@ -79,6 +73,29 @@ var (
 	grdPak        = regexp.MustCompile(`<output filename="[^"]*_([^"_]+)\.pak" type="data_package" lang="([^"]+)"`)
 	grdXTB        = regexp.MustCompile(`<file path="([^"]+\.xtb)" lang="([^"]+)"`)
 )
+
+var paramDeclaration = regexp.MustCompile(`\bBASE_FEATURE(?:_ENUM)?_PARAM\(|\bFeatureParam<[^;{]*>\s+(k\w+)\s*\{`)
+
+var (
+	runtimeName          = regexp.MustCompile(`\bname:\s*"(\w+)"`)
+	runtimeBaseFeature   = regexp.MustCompile(`\bbase_feature:\s*"(\w+)"`)
+	runtimeBaseStatus    = regexp.MustCompile(`\bbase_feature_status:\s*"(\w+)"`)
+	runtimeStatusString  = regexp.MustCompile(`\bstatus:\s*"(\w*)"`)
+	runtimeStatusByOS    = regexp.MustCompile(`\bstatus:\s*\{([^}]*)\}`)
+	runtimeStatusOSValue = regexp.MustCompile(`"(\w*)"\s*(?:,|$)`)
+)
+
+func (k Kind) watched() bool {
+	return k == KindRegion || k == KindFile
+}
+
+func (d defines) resolve(token string) string {
+	if value, ok := d[token]; ok {
+		return fmt.Sprintf("0x%04x %s", value, token)
+	}
+
+	return token
+}
 
 // extract fails on an empty result as on an unmatched anchor, so every lost
 // value lands in Snapshot.Missing.
@@ -428,8 +445,6 @@ func extractFeatures(source string) ([]string, error) {
 	return out, nil
 }
 
-var paramDeclaration = regexp.MustCompile(`\bBASE_FEATURE(?:_ENUM)?_PARAM\(|\bFeatureParam<[^;{]*>\s+(k\w+)\s*\{`)
-
 // extractFeatureParams lists the default of every feature param, as
 // name=default, in all three declaration forms: BASE_FEATURE_PARAM with or
 // without a name string, BASE_FEATURE_ENUM_PARAM, and FeatureParam<T> k{...}.
@@ -460,15 +475,6 @@ func extractFeatureParams(source string) ([]string, error) {
 
 	return out, nil
 }
-
-var (
-	runtimeName          = regexp.MustCompile(`\bname:\s*"(\w+)"`)
-	runtimeBaseFeature   = regexp.MustCompile(`\bbase_feature:\s*"(\w+)"`)
-	runtimeBaseStatus    = regexp.MustCompile(`\bbase_feature_status:\s*"(\w+)"`)
-	runtimeStatusString  = regexp.MustCompile(`\bstatus:\s*"(\w*)"`)
-	runtimeStatusByOS    = regexp.MustCompile(`\bstatus:\s*\{([^}]*)\}`)
-	runtimeStatusOSValue = regexp.MustCompile(`"(\w*)"\s*(?:,|$)`)
-)
 
 // extractBlinkRuntimeFeatures lists the base::Feature blink generates for each
 // runtime_enabled_features.json5 entry: enabled when its status is stable,
@@ -582,12 +588,6 @@ func extractGNArg(source, name string) ([]string, error) {
 	}
 
 	return []string{match[1]}, nil
-}
-
-// TrustAnchor is one root store entry that carries a trust anchor ID.
-type TrustAnchor struct {
-	ID     []byte
-	SHA256 string
 }
 
 // TrustAnchors applies Chrome's selection: every trust_anchors entry with an

@@ -27,10 +27,133 @@ import (
 	utls "github.com/refraction-networking/utls"
 )
 
+const (
+	chromeMaxIdleConnectionsPerHost = 6
+	chromeIdleConnectionTimeout     = 300 * time.Second
+	tcpKeepAliveDisabled            = -1
+
+	// maxContentEncodings is kMaxNestedSourceStreamDepth in url_request_http_job.cc.
+	maxContentEncodings     = 10
+	maxZlibHeaderSniffBytes = 1000
+)
+
+type TLSOptions struct {
+	DialContext        func(ctx context.Context, network, address string) (net.Conn, error)
+	ServerName         string
+	InsecureSkipVerify bool
+}
+
+// helloALPN is the ALPN a TCP hello offers.
+type helloALPN int
+
+const (
+	// alpnProfile is the profile's list, with ALPS.
+	alpnProfile helloALPN = iota
+	// alpnHTTP11 is http/1.1 alone, without ALPS, for a WebSocket.
+	alpnHTTP11
+)
+
+type idleConnection struct {
+	connection *http1.Conn
+	expiresAt  time.Time
+}
+
+type chromeRoundTripper struct {
+	profile        Profile
+	keyLog         io.Writer
+	options        TLSOptions
+	sessionCache   utls.ClientSessionCache
+	http2Transport http2.Transport
+
+	mu               sync.Mutex
+	idleConnections  map[string][]idleConnection
+	http2Connections map[string]*http2.ClientConn
+}
+
+type contentEncoding struct {
+	name      string
+	newReader func(io.Reader) (io.Reader, error)
+}
+
+// wrappedBody builds the decoder on the first read, so a body its decoder
+// refuses fails to read and an empty one reads as empty. No decoder needs
+// closing, so Close, which may run during a Read, closes only the source.
+type wrappedBody struct {
+	newReader    func(io.Reader) (io.Reader, error)
+	decompressor io.Reader
+	source       io.ReadCloser
+	err          error
+}
+
+// brotliReader ignores bytes after the brotli stream, as Chrome does;
+// andybalholm/brotli reports them as excessive input.
+type brotliReader struct {
+	reader *brotli.Reader
+}
+
+// sniffedDeflate reads a zlib stream and, when zlib fails before it outputs a
+// byte or takes maxZlibHeaderSniffBytes, replays the input as raw deflate, as
+// Chrome's GzipSourceStream does. Chrome replays behind a zlib header, so 4
+// bytes after the last block must be its Adler-32; here they are ignored.
+type sniffedDeflate struct {
+	input  deflateInput
+	reader io.Reader
+}
+
+// deflateInput keeps the bytes zlib takes while the body may still be raw
+// deflate.
+type deflateInput struct {
+	source   *bufio.Reader
+	taken    []byte
+	sniffing bool
+}
+
 var (
 	keyLogOnce   sync.Once
 	keyLogWriter io.Writer
 )
+
+var sharedTransports sync.Map
+
+var chromePostQuantumSignatureAlgorithms = []utls.SignatureScheme{0x0904, 0x0905, 0x0906}
+
+var chromeContentEncodings = []contentEncoding{
+	{"gzip", func(source io.Reader) (io.Reader, error) {
+		reader, err := gzip.NewReader(source)
+		if err != nil {
+			return nil, err
+		}
+		// Chrome ignores what follows the first member.
+		reader.Multistream(false)
+
+		return reader, nil
+	}},
+	{"deflate", func(source io.Reader) (io.Reader, error) {
+		return &sniffedDeflate{input: deflateInput{source: bufio.NewReader(source), sniffing: true}}, nil
+	}},
+	{"br", func(source io.Reader) (io.Reader, error) {
+		return &brotliReader{reader: brotli.NewReader(source)}, nil
+	}},
+	{"zstd", func(source io.Reader) (io.Reader, error) {
+		// Chrome refuses a window above 8 MB (window_log_max in zstd_source_stream.cc).
+		// With concurrency 1 the decoder runs no goroutines, so it needs no Close.
+		reader, err := zstd.NewReader(source, zstd.WithDecoderMaxWindow(1<<23), zstd.WithDecoderConcurrency(1))
+		if err != nil {
+			return nil, err
+		}
+
+		return reader, nil
+	}},
+}
+
+var chromeAcceptEncoding = func() string {
+	names := make([]string, len(chromeContentEncodings))
+	for index, encoding := range chromeContentEncodings {
+		names[index] = encoding.name
+	}
+
+	return strings.Join(names, ", ")
+}()
 
 func sharedKeyLog() io.Writer {
 	keyLogOnce.Do(func() {
@@ -58,14 +181,6 @@ func chromeDialer() *net.Dialer {
 func ChromeDialer() *net.Dialer {
 	return chromeDialer()
 }
-
-type TLSOptions struct {
-	DialContext        func(ctx context.Context, network, address string) (net.Conn, error)
-	ServerName         string
-	InsecureSkipVerify bool
-}
-
-var sharedTransports sync.Map
 
 func (p Profile) HTTPClient() *http.Client {
 	return &http.Client{Transport: p.sharedTransport()}
@@ -99,8 +214,6 @@ func (p Profile) WebSocketDialer(options TLSOptions) *websocket.Dialer {
 	}
 	return &dialer
 }
-
-var chromePostQuantumSignatureAlgorithms = []utls.SignatureScheme{0x0904, 0x0905, 0x0906}
 
 func isGREASE(value uint16) bool {
 	return value&0x0f0f == 0x0a0a && value>>8 == value&0xff
@@ -157,16 +270,6 @@ func applyChromeSignatureAlgorithms(spec *utls.ClientHelloSpec) {
 		signatureAlgorithms.SupportedSignatureAlgorithms = merged
 	}
 }
-
-// helloALPN is the ALPN a TCP hello offers.
-type helloALPN int
-
-const (
-	// alpnProfile is the profile's list, with ALPS.
-	alpnProfile helloALPN = iota
-	// alpnHTTP11 is http/1.1 alone, without ALPS, for a WebSocket.
-	alpnHTTP11
-)
 
 func (p Profile) clientHelloSpec(alpn helloALPN, resumable bool) (*utls.ClientHelloSpec, error) {
 	spec, err := utls.UTLSIdToSpec(p.ClientHelloID())
@@ -250,29 +353,6 @@ func (p Profile) dialTLS(ctx context.Context, network, address string, keyLog io
 		return nil, err
 	}
 	return uConn, nil
-}
-
-const (
-	chromeMaxIdleConnectionsPerHost = 6
-	chromeIdleConnectionTimeout     = 300 * time.Second
-	tcpKeepAliveDisabled            = -1
-)
-
-type idleConnection struct {
-	connection *http1.Conn
-	expiresAt  time.Time
-}
-
-type chromeRoundTripper struct {
-	profile        Profile
-	keyLog         io.Writer
-	options        TLSOptions
-	sessionCache   utls.ClientSessionCache
-	http2Transport http2.Transport
-
-	mu               sync.Mutex
-	idleConnections  map[string][]idleConnection
-	http2Connections map[string]*http2.ClientConn
 }
 
 func (t *chromeRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -447,88 +527,6 @@ func replayableRequest(request *http.Request) (*http.Request, bool) {
 
 	return replay, true
 }
-
-const (
-	// maxContentEncodings is kMaxNestedSourceStreamDepth in url_request_http_job.cc.
-	maxContentEncodings     = 10
-	maxZlibHeaderSniffBytes = 1000
-)
-
-type contentEncoding struct {
-	name      string
-	newReader func(io.Reader) (io.Reader, error)
-}
-
-// wrappedBody builds the decoder on the first read, so a body its decoder
-// refuses fails to read and an empty one reads as empty. No decoder needs
-// closing, so Close, which may run during a Read, closes only the source.
-type wrappedBody struct {
-	newReader    func(io.Reader) (io.Reader, error)
-	decompressor io.Reader
-	source       io.ReadCloser
-	err          error
-}
-
-// brotliReader ignores bytes after the brotli stream, as Chrome does;
-// andybalholm/brotli reports them as excessive input.
-type brotliReader struct {
-	reader *brotli.Reader
-}
-
-// sniffedDeflate reads a zlib stream and, when zlib fails before it outputs a
-// byte or takes maxZlibHeaderSniffBytes, replays the input as raw deflate, as
-// Chrome's GzipSourceStream does. Chrome replays behind a zlib header, so 4
-// bytes after the last block must be its Adler-32; here they are ignored.
-type sniffedDeflate struct {
-	input  deflateInput
-	reader io.Reader
-}
-
-// deflateInput keeps the bytes zlib takes while the body may still be raw
-// deflate.
-type deflateInput struct {
-	source   *bufio.Reader
-	taken    []byte
-	sniffing bool
-}
-
-var chromeContentEncodings = []contentEncoding{
-	{"gzip", func(source io.Reader) (io.Reader, error) {
-		reader, err := gzip.NewReader(source)
-		if err != nil {
-			return nil, err
-		}
-		// Chrome ignores what follows the first member.
-		reader.Multistream(false)
-
-		return reader, nil
-	}},
-	{"deflate", func(source io.Reader) (io.Reader, error) {
-		return &sniffedDeflate{input: deflateInput{source: bufio.NewReader(source), sniffing: true}}, nil
-	}},
-	{"br", func(source io.Reader) (io.Reader, error) {
-		return &brotliReader{reader: brotli.NewReader(source)}, nil
-	}},
-	{"zstd", func(source io.Reader) (io.Reader, error) {
-		// Chrome refuses a window above 8 MB (window_log_max in zstd_source_stream.cc).
-		// With concurrency 1 the decoder runs no goroutines, so it needs no Close.
-		reader, err := zstd.NewReader(source, zstd.WithDecoderMaxWindow(1<<23), zstd.WithDecoderConcurrency(1))
-		if err != nil {
-			return nil, err
-		}
-
-		return reader, nil
-	}},
-}
-
-var chromeAcceptEncoding = func() string {
-	names := make([]string, len(chromeContentEncodings))
-	for index, encoding := range chromeContentEncodings {
-		names[index] = encoding.name
-	}
-
-	return strings.Join(names, ", ")
-}()
 
 func decompressResponse(response *http.Response) error {
 	if response == nil || response.Body == nil {

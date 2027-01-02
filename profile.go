@@ -8,8 +8,6 @@ import (
 
 const measuredChromeMajorVersion = 159
 
-var measuredChromeVersion = strconv.Itoa(measuredChromeMajorVersion)
-
 type Profile struct {
 	name               string
 	userAgent          string
@@ -22,6 +20,8 @@ type Profile struct {
 	dtlsGREASE         bool
 	dtls13Mimic        bool
 }
+
+var measuredChromeVersion = strconv.Itoa(measuredChromeMajorVersion)
 
 var ChromeWindows = Profile{
 	name:               "ChromeWindows",

@@ -17,6 +17,16 @@ const (
 	http2VendorPatch   = "update-deps/chromehttp2-fingerprint.patch"
 )
 
+var headerOrderTables = []struct {
+	shape         string
+	http1Variable string
+	http2Variable string
+	sharedMinimum int
+}{
+	{"subresource", "chromeHTTP1HeaderOrder", "chromeHeaderOrder", 10},
+	{"navigation", "chromeHTTP1NavigationHeaderOrder", "chromeNavigationHeaderOrder", 8},
+}
+
 func headerOrderFromSource(t *testing.T, path, variableName string) []string {
 	t.Helper()
 
@@ -104,16 +114,6 @@ func loweredHeaderNames(names []string) []string {
 	}
 
 	return lowered
-}
-
-var headerOrderTables = []struct {
-	shape         string
-	http1Variable string
-	http2Variable string
-	sharedMinimum int
-}{
-	{"subresource", "chromeHTTP1HeaderOrder", "chromeHeaderOrder", 10},
-	{"navigation", "chromeHTTP1NavigationHeaderOrder", "chromeNavigationHeaderOrder", 8},
 }
 
 func TestSharedHeadersKeepTheSameRelativeOrder(t *testing.T) {

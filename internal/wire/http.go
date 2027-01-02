@@ -12,6 +12,11 @@ import (
 	"golang.org/x/net/http2/hpack"
 )
 
+const (
+	maxHPACKTableSize = 1 << 16
+	maxHTTP2FrameSize = 1<<24 - 1
+)
+
 // Protocol is the ALPN name of a session's protocol.
 type Protocol string
 
@@ -19,13 +24,6 @@ const (
 	ProtocolHTTP2  Protocol = "h2"
 	ProtocolHTTP11 Protocol = "http/1.1"
 )
-
-const (
-	maxHPACKTableSize = 1 << 16
-	maxHTTP2FrameSize = 1<<24 - 1
-)
-
-var errNotHTTP = errors.New("wire: application data is neither http/2 nor http/1.1")
 
 type HTTP2Setting struct {
 	ID    uint16
@@ -57,6 +55,8 @@ type Session struct {
 	Priorities   []HTTP2Priority
 	Requests     []Request
 }
+
+var errNotHTTP = errors.New("wire: application data is neither http/2 nor http/1.1")
 
 func ParseSession(data []byte) (*Session, error) {
 	if preface := []byte(http2.ClientPreface); bytes.HasPrefix(data, preface) {

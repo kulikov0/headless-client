@@ -13,6 +13,14 @@ import (
 	"strings"
 )
 
+// The features and feature params read in the code the manifest covers are
+// stored under these prefixes, keyed by file, so a new gate shows without a
+// hand-kept list.
+const (
+	FeatureReadPrefix = "features.read "
+	ParamReadPrefix   = "params.read "
+)
+
 type Snapshot struct {
 	Version   string              `json:"version"`
 	Revisions map[Repo]string     `json:"revisions"`
@@ -96,14 +104,6 @@ func gateScope(anchor Anchor, text string) (string, bool) {
 
 	return text, true
 }
-
-// The features and feature params read in the code the manifest covers are
-// stored under these prefixes, keyed by file, so a new gate shows without a
-// hand-kept list.
-const (
-	FeatureReadPrefix = "features.read "
-	ParamReadPrefix   = "params.read "
-)
 
 func boolRank(value bool) int {
 	if value {

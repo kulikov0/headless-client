@@ -5,17 +5,17 @@ import (
 	"strings"
 )
 
+type brandVersion struct {
+	brand   string
+	version string
+}
+
 var greasedBrandSeparators = []string{" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"}
 
 var greasedBrandVersions = []string{"8", "99", "24"}
 
 var brandShufflePermutations = [][]int{
 	{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0},
-}
-
-type brandVersion struct {
-	brand   string
-	version string
 }
 
 func greasedBrandVersion(majorVersion int) brandVersion {

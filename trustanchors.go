@@ -21,13 +21,13 @@ const (
 	trustAnchorHeader       = "Trust-Anchor-ID"
 )
 
-//go:embed trustanchors.pem
-var trustAnchorsPEM []byte
-
 type trustAnchor struct {
 	id          []byte
 	certificate *x509.Certificate
 }
+
+//go:embed trustanchors.pem
+var trustAnchorsPEM []byte
 
 var chromeTrustAnchors = parseTrustAnchors(trustAnchorsPEM)
 

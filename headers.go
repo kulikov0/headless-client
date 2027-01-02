@@ -11,10 +11,6 @@ const (
 	DestWebSocket
 )
 
-func (p Profile) UserAgent() string {
-	return p.userAgent
-}
-
 type headerValue struct {
 	name  string
 	value string
@@ -51,6 +47,10 @@ var chromeDestHeaders = map[RequestDest][]headerValue{
 		{"Accept-Encoding", chromeAcceptEncoding},
 		{"Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits"},
 	},
+}
+
+func (p Profile) UserAgent() string {
+	return p.userAgent
 }
 
 func (p Profile) Headers(dest RequestDest) http.Header {

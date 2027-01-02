@@ -8,6 +8,11 @@ import (
 	"github.com/kulikov0/headless-client/webrtc"
 )
 
+type mediaSection struct {
+	kind  string
+	lines []string
+}
+
 var chromeAudioExtmapLines = []string{
 	"1 urn:ietf:params:rtp-hdrext:ssrc-audio-level",
 	"2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
@@ -68,11 +73,6 @@ func chromeShapedOffer(t *testing.T) (audioLines, videoLines []string) {
 	}
 
 	return extmapLinesPerSection(offer.SDP)
-}
-
-type mediaSection struct {
-	kind  string
-	lines []string
 }
 
 func extmapSections(sdp string) []mediaSection {

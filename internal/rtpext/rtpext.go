@@ -14,6 +14,12 @@ type canonicalExtension struct {
 	offered     bool
 }
 
+type Picker struct {
+	mutex          sync.Mutex
+	idsByURI       map[string]int
+	identifierSeen map[int]bool
+}
+
 var videoCanonicalExtensions = []canonicalExtension{
 	{"urn:ietf:params:rtp-hdrext:toffset", 1, true},
 	{"http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time", 2, true},
@@ -79,12 +85,6 @@ func CanonicalPosition(uri string, video bool) int {
 	}
 
 	return unknownCanonicalPos
-}
-
-type Picker struct {
-	mutex          sync.Mutex
-	idsByURI       map[string]int
-	identifierSeen map[int]bool
 }
 
 func (p *Picker) Reserve(uri string, identifier int) {

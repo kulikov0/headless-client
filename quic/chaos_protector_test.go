@@ -11,7 +11,17 @@ import (
 	"github.com/kulikov0/headless-client/quic/quicvarint"
 )
 
-const chaosTestClientHelloLen = 281
+const (
+	chaosTestClientHelloLen = 281
+
+	chaosTestPacketNumber = protocol.PacketNumber(1)
+	chaosTestPacketSize   = protocol.ByteCount(1200)
+	chaosTestPaddingType  = 0
+)
+
+type chaosTestSealer struct{}
+
+type chaosTestPacketNumberManager struct{}
 
 func chaosTestFrames(t *testing.T, dataLength int) ([]ackhandler.Frame, []byte) {
 	t.Helper()
@@ -135,15 +145,11 @@ func TestChaosProtectMatchesChromeFrameCounts(t *testing.T) {
 	}
 }
 
-type chaosTestSealer struct{}
-
 func (chaosTestSealer) Seal(dst, _ []byte, _ protocol.PacketNumber, _ []byte) []byte { return dst }
 
 func (chaosTestSealer) EncryptHeader(_ []byte, _ *byte, _ []byte) {}
 
 func (chaosTestSealer) Overhead() int { return 0 }
-
-type chaosTestPacketNumberManager struct{}
 
 func (chaosTestPacketNumberManager) PeekPacketNumber(protocol.EncryptionLevel) (protocol.PacketNumber, protocol.PacketNumberLen) {
 	return chaosTestPacketNumber, protocol.PacketNumberLen4
@@ -152,12 +158,6 @@ func (chaosTestPacketNumberManager) PeekPacketNumber(protocol.EncryptionLevel) (
 func (chaosTestPacketNumberManager) PopPacketNumber(protocol.EncryptionLevel) protocol.PacketNumber {
 	return chaosTestPacketNumber
 }
-
-const (
-	chaosTestPacketNumber = protocol.PacketNumber(1)
-	chaosTestPacketSize   = protocol.ByteCount(1200)
-	chaosTestPaddingType  = 0
-)
 
 func chaosTestPackAndCount(t *testing.T, perspective protocol.Perspective, encLevel protocol.EncryptionLevel) (cryptoFrames, pingFrames, paddingRuns int) {
 	t.Helper()

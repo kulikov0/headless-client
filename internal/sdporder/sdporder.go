@@ -5,14 +5,14 @@ import (
 	"strings"
 )
 
+const codecBlockRank = "codec block"
+
 type Level int
 
 const (
 	LevelSession Level = iota
 	LevelMedia
 )
-
-const codecBlockRank = "codec block"
 
 var sessionOrder = []string{
 	"group",

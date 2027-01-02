@@ -24,13 +24,13 @@ const (
 	tlsChaCha20Poly1305SHA256 = 0x1303
 )
 
-var ErrTLSDecrypt = errors.New("wire: tls record decryption failed")
-
 type recordProtection struct {
 	aead     cipher.AEAD
 	iv       []byte
 	sequence uint64
 }
+
+var ErrTLSDecrypt = errors.New("wire: tls record decryption failed")
 
 func newRecordProtection(suite uint16, secret []byte) (*recordProtection, error) {
 	var newHash func() hash.Hash = sha256.New

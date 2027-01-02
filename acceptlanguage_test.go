@@ -10,6 +10,8 @@ import (
 	"github.com/kulikov0/headless-client/internal/chromesource"
 )
 
+var cppStringLiteral = regexp.MustCompile(`"([^"]*)"`)
+
 func TestLanguageTablesMatchTheChromiumSource(t *testing.T) {
 	source := measuredSource(t)
 	locales, languages, err := chromesource.LanguageTables(source)
@@ -39,8 +41,6 @@ func TestAcceptLanguageDefaultIsTheLocaleResource(t *testing.T) {
 		t.Fatalf("chrome %s keeps kMaxAcceptLanguage = %s languages, the library %d", source.Version, got, maxAcceptLanguages)
 	}
 }
-
-var cppStringLiteral = regexp.MustCompile(`"([^"]*)"`)
 
 // The cases are Chromium's own tests of the two functions, read off the
 // snapshot.

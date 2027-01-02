@@ -12,17 +12,37 @@ import (
 	"github.com/kulikov0/headless-client/webrtc"
 )
 
+const (
+	greaseSecondExtensionOffset = 0x1010
+
+	x25519MLKEM768Group = 0x11ec
+	x25519Group         = 0x001d
+
+	// chromeICEKeepaliveInterval is measured. libwebrtc sets
+	// kStrongAndStableWritableConnectionPingInterval to 2500ms in
+	// p2p/base/p2p_constants.h. Chrome sends 2656ms on the wire. The 156ms
+	// difference is unexplained.
+	//
+	// The value reproduced across five captures, two machines, three services and
+	// RTTs from 0.05ms to 60ms, with medians within 0.5ms of each other. It is not
+	// RTT, not capture noise and not drift.
+	//
+	// All reference captures are Chrome on Linux in a container. This profile
+	// claims Windows. The value is unverified on Windows. Investigate later.
+	chromeICEKeepaliveInterval        = 2656 * time.Millisecond
+	pionDefaultICEDisconnectedTimeout = 5 * time.Second
+	pionDefaultICEFailedTimeout       = 25 * time.Second
+)
+
+type greaseExtension struct {
+	value uint16
+	data  []byte
+}
+
 var greaseValues = [...]uint16{
 	0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, 0x7a7a,
 	0x8a8a, 0x9a9a, 0xaaaa, 0xbaba, 0xcaca, 0xdada, 0xeaea, 0xfafa,
 }
-
-const greaseSecondExtensionOffset = 0x1010
-
-const (
-	x25519MLKEM768Group = 0x11ec
-	x25519Group         = 0x001d
-)
 
 var chromeDTLS13CipherSuiteIDs = []uint16{
 	4865, 4866, 4867, 49195, 49199, 52393, 52392,
@@ -46,23 +66,6 @@ var chromeServerHelloExtensionOrder = []uint16{
 var chromeDTLS13ServerHelloExtensionOrder = []uint16{
 	51, 43,
 }
-
-// chromeICEKeepaliveInterval is measured. libwebrtc sets
-// kStrongAndStableWritableConnectionPingInterval to 2500ms in
-// p2p/base/p2p_constants.h. Chrome sends 2656ms on the wire. The 156ms
-// difference is unexplained.
-//
-// The value reproduced across five captures, two machines, three services and
-// RTTs from 0.05ms to 60ms, with medians within 0.5ms of each other. It is not
-// RTT, not capture noise and not drift.
-//
-// All reference captures are Chrome on Linux in a container. This profile
-// claims Windows. The value is unverified on Windows. Investigate later.
-const (
-	chromeICEKeepaliveInterval        = 2656 * time.Millisecond
-	pionDefaultICEDisconnectedTimeout = 5 * time.Second
-	pionDefaultICEFailedTimeout       = 25 * time.Second
-)
 
 func (p Profile) SettingEngine() (webrtc.SettingEngine, error) {
 	settingEngine := webrtc.SettingEngine{}
@@ -224,11 +227,6 @@ func reorderSRTPProfiles(current []extension.SRTPProtectionProfile) []extension.
 
 func seedFromRandom(random handshake.Random) int64 {
 	return int64(binary.BigEndian.Uint64(random.RandomBytes[:8]))
-}
-
-type greaseExtension struct {
-	value uint16
-	data  []byte
 }
 
 func (g greaseExtension) ExtensionType() extension.Type {

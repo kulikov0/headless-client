@@ -18,16 +18,16 @@ const (
 	secFetchSiteCrossSite
 )
 
-func (s secFetchSite) String() string {
-	return [...]string{"none", "same-origin", "same-site", "cross-site"}[s]
-}
-
 var networkSchemeDefaultPorts = map[string]string{
 	"http":  "80",
 	"https": "443",
 	"ws":    "80",
 	"wss":   "443",
 	"ftp":   "21",
+}
+
+func (s secFetchSite) String() string {
+	return [...]string{"none", "same-origin", "same-site", "cross-site"}[s]
 }
 
 func SecFetchSite(initiator, target string) string {

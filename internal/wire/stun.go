@@ -14,14 +14,14 @@ const (
 	stunAttrSoftware = 0x8022
 )
 
-var ErrNotSTUN = errors.New("wire: not a stun message")
-
 type STUNMessage struct {
 	Type       uint16   `json:"type"`
 	Username   string   `json:"username,omitempty"`
 	Software   string   `json:"software,omitempty"`
 	Attributes []uint16 `json:"attributes"`
 }
+
+var ErrNotSTUN = errors.New("wire: not a stun message")
 
 // Ufrags splits the USERNAME attribute, which ICE forms as remote:local. Their
 // lengths and alphabet differ per implementation and travel in the clear.

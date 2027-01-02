@@ -17,6 +17,143 @@ import (
 	"github.com/kulikov0/headless-client/internal/chromesource"
 )
 
+// members maps a member to the anchors on the code that sets it, or to nil when
+// the hello does not depend on it.
+type configReads struct {
+	typeName string
+	reads    []string
+	members  map[string][]string
+}
+
+var leadingCodepoint = regexp.MustCompile(`0x[0-9a-f]{4}`)
+
+// chromeFeatureStates and chromeFeatureParams hold each feature and feature
+// param read in the code the manifest covers, in the state this library
+// implements. A snapshot that reads another one, drops one, or changes a state
+// fails until the library follows it.
+var chromeFeatureStates = map[string]string{
+	"kAddTLSServerHandshakePadding":               "DISABLED",
+	"kAdditionalDelayMainJob":                     "kDelayMainJob",
+	"kAndroidDesktopUACPUArch":                    "DISABLED",
+	"kAndroidDesktopUAModel":                      "DISABLED",
+	"kAndroidDesktopUAPlatform":                   "DISABLED",
+	"kAndroidDesktopUASpoofAsChromeOS":            "DISABLED",
+	"kAsyncDnsQuicJob":                            "DISABLED",
+	"kCloseQuicSessionsOnPreFreeze":               "DISABLED|ENABLED",
+	"kCryptographyComplianceCnsa":                 "DISABLED",
+	"kDiskCacheBackendExperiment":                 "DISABLED",
+	"kEnableTLS13EarlyData":                       "DISABLED",
+	"kEnableWebTransportDraft07":                  "DISABLED",
+	"kExtendQuicHandshakeTimeout":                 "DISABLED",
+	"kHappyEyeballsV2":                            "DISABLED|ENABLED",
+	"kIgnoreIpMatching":                           "DISABLED",
+	"kIgnoreQuicCryptoConfigMemoryPressure":       "ENABLED",
+	"kIgnoreQuicCryptoConfigMemoryPressureForDoh": "ENABLED",
+	"kJXLImageFormat":                             "ENABLED",
+	"kLowerQuicMaxPacketSize":                     "DISABLED",
+	"kMaintainConnectionsOnIpv6TempAddrChange":    "ENABLED",
+	"kMigrateSessionsOnNetworkChangeV2":           "kMigrateSessionsOnNetworkChangeV2Default",
+	"kNonMtcTrustAnchorIDs":                       "ENABLED",
+	"kPreconnectToSearch":                         "ENABLED",
+	"kProactiveIpPoolingForInFlightJobs":          "DISABLED",
+	"kQuicEnablePortMigration":                    "ENABLED",
+	"kQuicLongerIdleConnectionTimeout":            "DISABLED",
+	"kQuicSocketSendBufferSize":                   "DISABLED",
+	"kReduceAcceptLanguageCount":                  "ENABLED",
+	"kReduceUserAgentMinorVersion":                "ENABLED",
+	"kSearchEnginePreconnect2":                    "ENABLED",
+	"kSuppressTLS12FalseStart":                    "ENABLED",
+	"kTLSKeyExchangeECCPreferP384":                "DISABLED",
+	"kTLSTrustAnchorIDs":                          "ENABLED",
+	"kTryQuicByDefault":                           "ENABLED",
+	"kUACHOverrideBlank":                          "DISABLED",
+	"kUseNewAlpsCodepointHttp2":                   "ENABLED",
+	"kUseNewAlpsCodepointQUIC":                    "ENABLED",
+	"kVerifyMTCs":                                 "DISABLED",
+	"kWebTransportCongestionControl":              "DISABLED",
+}
+
+var chromeFeatureParams = map[string]string{
+	"kAddTLSServerHandshakePaddingBytes":           "0",
+	"kAdditionalDelay":                             "kDefaultAdditionalDelay",
+	"kDiskCacheBackendParam":                       "#if BUILDFLAG(ENABLE_DISK_CACHE_SQL_BACKEND) DiskCacheBackend::kSql",
+	"kIdleTimeoutInSeconds":                        "30",
+	"kIgnoreIpMatchingWhenFindingExistingSessions": "false",
+	"kMaxAcceptLanguage":                           "10",
+	"kMaxIdleTimeBeforeCryptoHandshake":            "base::Seconds(quic::kInitialIdleTimeoutSecs)",
+	"kNoIPQuicOption":                              `""`,
+	"kPingIntervalInSeconds":                       "27",
+	"kQuicConnectionOptions":                       `"ECCP"`,
+	"kQuicHandshakeTimeout":                        "base::Seconds(quic::kMaxTimeForCryptoHandshakeSecs)",
+	"kQuicMaxPacketSize":                           "quic::kDefaultMaxPacketSize",
+	"kQuicOptions":                                 `"ORIG"`,
+	"kQuicSocketSendBufferSizeParam":               "-1",
+	"kWebTransportCongestionControlAlgorithm":      "quic::kCubicBytes",
+}
+
+var chromeConfigReads = []configReads{
+	// CommonConnectJobParams values come from tls.session_params.
+	{"SSLConfig", []string{"tls.ssl_config_reads"}, map[string][]string{
+		"alpn_protos":               {"tls.connect_job_params", "tls.force_http11"},
+		"application_settings":      {"tls.connect_job_params"},
+		"early_data_enabled":        {"tls.connect_job_params", "tls.ssl_connect"},
+		"ech_config_list":           {"tls.ssl_connect"},
+		"server_padding_to_request": {"tls.ssl_connect"},
+		"trust_anchor_ids":          {"tls.ssl_connect"},
+		// Set only by tests.
+		"require_ecdhe":                           nil,
+		"version_min_override":                    nil,
+		"version_max_override":                    nil,
+		"disable_post_handshake_peek_for_testing": nil,
+		// The session cache key and client certificates.
+		"privacy_mode":              nil,
+		"network_anonymization_key": nil,
+		"proxy_chain":               nil,
+		"proxy_chain_index":         nil,
+		"session_usage":             nil,
+		// Renegotiation and certificate verification, after the hello.
+		"renego_allowed_default":    nil,
+		"renego_allowed_for_protos": nil,
+		"ignore_certificate_errors": nil,
+		"GetCertVerifyFlags":        nil,
+		"IsAllowedBadCert":          nil,
+	}},
+	{"SSLClientContext", []string{"tls.context_reads"}, map[string][]string{
+		"GetEchMode": {"tls.client_context_ech_mode", "tls.ech_mode"},
+		// Listed under SSLContextConfig.
+		"config": nil,
+		// The library keeps its own session cache.
+		"ssl_client_session_cache": nil,
+		// After the hello.
+		"cert_verifier":            nil,
+		"transport_security_state": nil,
+		"sct_auditing_delegate":    nil,
+		"GetClientCertificate":     nil,
+	}},
+	// The mojo defaults are in tls.context_config_mojom.
+	{"SSLContextConfig", []string{"tls.context_config_reads"}, map[string][]string{
+		"version_min":                 {"tls.context_config", "tls.context_config_mojo"},
+		"version_max":                 {"tls.context_config", "tls.context_config_mojo"},
+		"disabled_cipher_suites":      {"tls.context_config", "tls.context_config_mojo"},
+		"tls13_cipher_prefer_aes_256": {"tls.context_config", "tls.context_config_mojo"},
+		"GetSupportedGroups":          {"tls.context_groups", "tls.context_config_mojo"},
+	}},
+	{"QuicSSLConfig", []string{"quiche.tls_connection_config_reads", "quiche.client_handshaker_config_reads"}, map[string][]string{
+		"early_data_enabled":         {"quiche.quic_ssl_config"},
+		"signing_algorithm_prefs":    {"quiche.quic_ssl_config"},
+		"disable_ticket_support":     {"quiche.quic_ssl_config"},
+		"ech_config_list":            {"quiche.quic_ssl_config", "quic.session_ssl_config"},
+		"ech_grease_enabled":         {"quiche.quic_ssl_config", "quic.session_ssl_config"},
+		"reject_unusable_ech_config": {"quiche.quic_ssl_config", "quic.session_ssl_config"},
+		"trust_anchor_ids":           {"quiche.quic_ssl_config", "quic.session_ssl_config"},
+		"server_padding_to_request":  {"quiche.quic_ssl_config", "quic.session_ssl_config"},
+	}},
+}
+
+// optionalAnchors may be absent from the measured snapshot: they hold values of
+// other Chrome versions that a test reads when present.
+var optionalAnchors = []string{"tls.verify_prefs_mldsa"}
+
 func measuredSource(t *testing.T) *chromesource.Snapshot {
 	t.Helper()
 	matches, err := filepath.Glob(filepath.Join("testdata", "chromesource", measuredChromeVersion+".*.json"))
@@ -30,8 +167,6 @@ func measuredSource(t *testing.T) *chromesource.Snapshot {
 
 	return snapshot
 }
-
-var leadingCodepoint = regexp.MustCompile(`0x[0-9a-f]{4}`)
 
 func sourceCodepoints(t *testing.T, values []string) []uint16 {
 	t.Helper()
@@ -301,70 +436,6 @@ func TestEmbeddedTrustAnchorsAreTheRootStoreCertificates(t *testing.T) {
 	}
 }
 
-// chromeFeatureStates and chromeFeatureParams hold each feature and feature
-// param read in the code the manifest covers, in the state this library
-// implements. A snapshot that reads another one, drops one, or changes a state
-// fails until the library follows it.
-var chromeFeatureStates = map[string]string{
-	"kAddTLSServerHandshakePadding":               "DISABLED",
-	"kAdditionalDelayMainJob":                     "kDelayMainJob",
-	"kAndroidDesktopUACPUArch":                    "DISABLED",
-	"kAndroidDesktopUAModel":                      "DISABLED",
-	"kAndroidDesktopUAPlatform":                   "DISABLED",
-	"kAndroidDesktopUASpoofAsChromeOS":            "DISABLED",
-	"kAsyncDnsQuicJob":                            "DISABLED",
-	"kCloseQuicSessionsOnPreFreeze":               "DISABLED|ENABLED",
-	"kCryptographyComplianceCnsa":                 "DISABLED",
-	"kDiskCacheBackendExperiment":                 "DISABLED",
-	"kEnableTLS13EarlyData":                       "DISABLED",
-	"kEnableWebTransportDraft07":                  "DISABLED",
-	"kExtendQuicHandshakeTimeout":                 "DISABLED",
-	"kHappyEyeballsV2":                            "DISABLED|ENABLED",
-	"kIgnoreIpMatching":                           "DISABLED",
-	"kIgnoreQuicCryptoConfigMemoryPressure":       "ENABLED",
-	"kIgnoreQuicCryptoConfigMemoryPressureForDoh": "ENABLED",
-	"kJXLImageFormat":                             "ENABLED",
-	"kLowerQuicMaxPacketSize":                     "DISABLED",
-	"kMaintainConnectionsOnIpv6TempAddrChange":    "ENABLED",
-	"kMigrateSessionsOnNetworkChangeV2":           "kMigrateSessionsOnNetworkChangeV2Default",
-	"kNonMtcTrustAnchorIDs":                       "ENABLED",
-	"kPreconnectToSearch":                         "ENABLED",
-	"kProactiveIpPoolingForInFlightJobs":          "DISABLED",
-	"kQuicEnablePortMigration":                    "ENABLED",
-	"kQuicLongerIdleConnectionTimeout":            "DISABLED",
-	"kQuicSocketSendBufferSize":                   "DISABLED",
-	"kReduceAcceptLanguageCount":                  "ENABLED",
-	"kReduceUserAgentMinorVersion":                "ENABLED",
-	"kSearchEnginePreconnect2":                    "ENABLED",
-	"kSuppressTLS12FalseStart":                    "ENABLED",
-	"kTLSKeyExchangeECCPreferP384":                "DISABLED",
-	"kTLSTrustAnchorIDs":                          "ENABLED",
-	"kTryQuicByDefault":                           "ENABLED",
-	"kUACHOverrideBlank":                          "DISABLED",
-	"kUseNewAlpsCodepointHttp2":                   "ENABLED",
-	"kUseNewAlpsCodepointQUIC":                    "ENABLED",
-	"kVerifyMTCs":                                 "DISABLED",
-	"kWebTransportCongestionControl":              "DISABLED",
-}
-
-var chromeFeatureParams = map[string]string{
-	"kAddTLSServerHandshakePaddingBytes":           "0",
-	"kAdditionalDelay":                             "kDefaultAdditionalDelay",
-	"kDiskCacheBackendParam":                       "#if BUILDFLAG(ENABLE_DISK_CACHE_SQL_BACKEND) DiskCacheBackend::kSql",
-	"kIdleTimeoutInSeconds":                        "30",
-	"kIgnoreIpMatchingWhenFindingExistingSessions": "false",
-	"kMaxAcceptLanguage":                           "10",
-	"kMaxIdleTimeBeforeCryptoHandshake":            "base::Seconds(quic::kInitialIdleTimeoutSecs)",
-	"kNoIPQuicOption":                              `""`,
-	"kPingIntervalInSeconds":                       "27",
-	"kQuicConnectionOptions":                       `"ECCP"`,
-	"kQuicHandshakeTimeout":                        "base::Seconds(quic::kMaxTimeForCryptoHandshakeSecs)",
-	"kQuicMaxPacketSize":                           "quic::kDefaultMaxPacketSize",
-	"kQuicOptions":                                 `"ORIG"`,
-	"kQuicSocketSendBufferSizeParam":               "-1",
-	"kWebTransportCongestionControlAlgorithm":      "quic::kCubicBytes",
-}
-
 // sourceDeclarations maps every feature or param the snapshot declares to its
 // default, across all declaration lists.
 func sourceDeclarations(source *chromesource.Snapshot, prefix, readPrefix string) map[string]string {
@@ -422,73 +493,6 @@ func TestHelloFeaturesAreInTheStateTheLibraryImplements(t *testing.T) {
 	assertReadsInState(t, source, "feature param", chromesource.ParamReadPrefix, sourceDeclarations(source, "params.", chromesource.ParamReadPrefix), chromeFeatureParams)
 }
 
-// members maps a member to the anchors on the code that sets it, or to nil when
-// the hello does not depend on it.
-type configReads struct {
-	typeName string
-	reads    []string
-	members  map[string][]string
-}
-
-var chromeConfigReads = []configReads{
-	// CommonConnectJobParams values come from tls.session_params.
-	{"SSLConfig", []string{"tls.ssl_config_reads"}, map[string][]string{
-		"alpn_protos":               {"tls.connect_job_params", "tls.force_http11"},
-		"application_settings":      {"tls.connect_job_params"},
-		"early_data_enabled":        {"tls.connect_job_params", "tls.ssl_connect"},
-		"ech_config_list":           {"tls.ssl_connect"},
-		"server_padding_to_request": {"tls.ssl_connect"},
-		"trust_anchor_ids":          {"tls.ssl_connect"},
-		// Set only by tests.
-		"require_ecdhe":                           nil,
-		"version_min_override":                    nil,
-		"version_max_override":                    nil,
-		"disable_post_handshake_peek_for_testing": nil,
-		// The session cache key and client certificates.
-		"privacy_mode":              nil,
-		"network_anonymization_key": nil,
-		"proxy_chain":               nil,
-		"proxy_chain_index":         nil,
-		"session_usage":             nil,
-		// Renegotiation and certificate verification, after the hello.
-		"renego_allowed_default":    nil,
-		"renego_allowed_for_protos": nil,
-		"ignore_certificate_errors": nil,
-		"GetCertVerifyFlags":        nil,
-		"IsAllowedBadCert":          nil,
-	}},
-	{"SSLClientContext", []string{"tls.context_reads"}, map[string][]string{
-		"GetEchMode": {"tls.client_context_ech_mode", "tls.ech_mode"},
-		// Listed under SSLContextConfig.
-		"config": nil,
-		// The library keeps its own session cache.
-		"ssl_client_session_cache": nil,
-		// After the hello.
-		"cert_verifier":            nil,
-		"transport_security_state": nil,
-		"sct_auditing_delegate":    nil,
-		"GetClientCertificate":     nil,
-	}},
-	// The mojo defaults are in tls.context_config_mojom.
-	{"SSLContextConfig", []string{"tls.context_config_reads"}, map[string][]string{
-		"version_min":                 {"tls.context_config", "tls.context_config_mojo"},
-		"version_max":                 {"tls.context_config", "tls.context_config_mojo"},
-		"disabled_cipher_suites":      {"tls.context_config", "tls.context_config_mojo"},
-		"tls13_cipher_prefer_aes_256": {"tls.context_config", "tls.context_config_mojo"},
-		"GetSupportedGroups":          {"tls.context_groups", "tls.context_config_mojo"},
-	}},
-	{"QuicSSLConfig", []string{"quiche.tls_connection_config_reads", "quiche.client_handshaker_config_reads"}, map[string][]string{
-		"early_data_enabled":         {"quiche.quic_ssl_config"},
-		"signing_algorithm_prefs":    {"quiche.quic_ssl_config"},
-		"disable_ticket_support":     {"quiche.quic_ssl_config"},
-		"ech_config_list":            {"quiche.quic_ssl_config", "quic.session_ssl_config"},
-		"ech_grease_enabled":         {"quiche.quic_ssl_config", "quic.session_ssl_config"},
-		"reject_unusable_ech_config": {"quiche.quic_ssl_config", "quic.session_ssl_config"},
-		"trust_anchor_ids":           {"quiche.quic_ssl_config", "quic.session_ssl_config"},
-		"server_padding_to_request":  {"quiche.quic_ssl_config", "quic.session_ssl_config"},
-	}},
-}
-
 func TestConfigReadsComeFromAnchoredCode(t *testing.T) {
 	source := measuredSource(t)
 	for _, config := range chromeConfigReads {
@@ -525,10 +529,6 @@ func TestGoogleConnectionOptionsMatchTheChromiumSource(t *testing.T) {
 		t.Fatalf("google_connection_options %s, kQuicOptions of chrome %s defaults to %s", got, source.Version, want)
 	}
 }
-
-// optionalAnchors may be absent from the measured snapshot: they hold values of
-// other Chrome versions that a test reads when present.
-var optionalAnchors = []string{"tls.verify_prefs_mldsa"}
 
 func TestSnapshotHasEveryAnchor(t *testing.T) {
 	source := measuredSource(t)

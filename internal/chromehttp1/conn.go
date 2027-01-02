@@ -15,6 +15,12 @@ type Conn struct {
 	onIdle     func(*Conn)
 }
 
+type pooledBody struct {
+	io.ReadCloser
+	connection *Conn
+	done       bool
+}
+
 func NewConn(connection io.ReadWriteCloser) *Conn {
 	return &Conn{connection: connection, reader: bufio.NewReader(connection), reusable: true}
 }
@@ -49,12 +55,6 @@ func (c *Conn) RoundTrip(request *http.Request) (*http.Response, error) {
 	response.Body = &pooledBody{ReadCloser: response.Body, connection: c}
 
 	return response, nil
-}
-
-type pooledBody struct {
-	io.ReadCloser
-	connection *Conn
-	done       bool
 }
 
 func (b *pooledBody) Read(p []byte) (int, error) {

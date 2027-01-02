@@ -2,15 +2,15 @@ package headless
 
 import "strings"
 
+// maxAcceptLanguages is kMaxAcceptLanguage of kReduceAcceptLanguageCount.
+const maxAcceptLanguages = 10
+
 // Locale is a Chrome UI language. Chrome takes its default Accept-Language
 // from it.
 type Locale string
 
 // Language is a language that Chrome's language settings accept.
 type Language string
-
-// maxAcceptLanguages is kMaxAcceptLanguage of kReduceAcceptLanguageCount.
-const maxAcceptLanguages = 10
 
 // WithUILocale sets the Accept-Language that Chrome with this UI language
 // sends by default. A value other than the Locale constants gives the en-US

@@ -10,6 +10,20 @@ import (
 	"testing"
 )
 
+// printMasked are Hello fields Print leaves out on purpose.
+var printMasked = map[string]string{
+	"Random":           "drawn per connection",
+	"Raw":              "source of Bodies",
+	"ServerName":       "compared as the target",
+	"Kind":             "prints are grouped per kind",
+	"MessageSeq":       "DTLS only",
+	"CookieLen":        "DTLS only",
+	"PointFormats":     "in Bodies as 000b",
+	"UseSRTPProfiles":  "in Bodies as 000e",
+	"PSKTicketAges":    "obfuscated, counted in 0029",
+	"PSKBinderLengths": "follow the cipher suite, counted in 0029",
+}
+
 func chromeHello(t *testing.T) *Hello {
 	t.Helper()
 	data, err := os.ReadFile("testdata/tls_clienthello_chrome159.hex")
@@ -77,20 +91,6 @@ func TestPrintShowsTheFixedECHFields(t *testing.T) {
 	if !strings.Contains(strings.Join(print.KeyShares, " "), "GREASE=group") {
 		t.Fatalf("key shares %q, BoringSSL draws the key share GREASE from the group GREASE", print.KeyShares)
 	}
-}
-
-// printMasked are Hello fields Print leaves out on purpose.
-var printMasked = map[string]string{
-	"Random":           "drawn per connection",
-	"Raw":              "source of Bodies",
-	"ServerName":       "compared as the target",
-	"Kind":             "prints are grouped per kind",
-	"MessageSeq":       "DTLS only",
-	"CookieLen":        "DTLS only",
-	"PointFormats":     "in Bodies as 000b",
-	"UseSRTPProfiles":  "in Bodies as 000e",
-	"PSKTicketAges":    "obfuscated, counted in 0029",
-	"PSKBinderLengths": "follow the cipher suite, counted in 0029",
 }
 
 func TestEveryParsedFieldShowsInThePrint(t *testing.T) {

@@ -21,6 +21,14 @@ const (
 	WebRTC    Repo = "webrtc"
 )
 
+type Source struct {
+	Dir       string
+	Version   string
+	Revisions map[Repo]string
+	Offline   bool
+	client    *http.Client
+}
+
 var repoPrefixes = map[Repo]string{
 	Chromium:  "",
 	BoringSSL: "third_party/boringssl/src",
@@ -42,14 +50,6 @@ var depsRevisions = map[Repo]*regexp.Regexp{
 }
 
 var errNotFound = errors.New("not found upstream")
-
-type Source struct {
-	Dir       string
-	Version   string
-	Revisions map[Repo]string
-	Offline   bool
-	client    *http.Client
-}
 
 func Open(sourcesDir, version string, offline bool) (*Source, error) {
 	source := &Source{
