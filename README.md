@@ -404,9 +404,10 @@ The following gaps are scheduled. Gaps that will not be addressed are under
   local preference and the component. pion always writes 65535 as the local
   preference, so a host candidate gets 2130706431 where the reference capture
   shows 2122260223. A server that reads the offer sees it. Anyone reading a STUN
-  binding request sees it as well. Chrome's local preference there was 32542.
-  Where that value comes from was not established, so there is no target to
-  patch pion to yet.
+  binding request sees it as well. Chrome's local preference there is
+  32542 = 127 << 8 | 30: the preference of the first network, then the IPv4
+  address precedence (libwebrtc candidate.cc, Candidate::GetPriority;
+  network.cc, MergeNetworkList).
 
 ### Behavior
 

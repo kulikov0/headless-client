@@ -1,9 +1,20 @@
 package http3
 
 import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"io"
+	"math/big"
+	"net/http"
 	"testing"
+	"time"
 
+	"github.com/kulikov0/headless-client/quic"
 	"github.com/kulikov0/headless-client/quic/quicvarint"
+	tls "github.com/refraction-networking/utls"
 )
 
 func parseSettingsAndTrailingFrames(t *testing.T, b []byte) (settings [][2]uint64, trailingFrames [][2]uint64) {
@@ -159,5 +170,116 @@ func TestControlStreamStaysCleanWithoutGreasing(t *testing.T) {
 	}
 	if len(trailingFrames) != 0 {
 		t.Fatalf("SETTINGS is followed by %v, want nothing", trailingFrames)
+	}
+}
+
+func loopbackConns(t *testing.T, ctx context.Context) (client, server *quic.Conn) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), DNSNames: []string{"localhost"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := quic.ListenAddr("127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
+		NextProtos:   []string{NextProtoH3},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	client, err = quic.DialAddr(ctx, listener.Addr().String(), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{NextProtoH3}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.CloseWithError(0, "") })
+	server, err = listener.Accept(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return client, server
+}
+
+func TestExtendedConnectSendsNoPriorityUpdate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client, server := loopbackConns(t, ctx)
+	serverControl, err := server.OpenUniStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := &settingsFrame{QPACKMaxTableCapacity: -1, MaxFieldSectionSize: -1, QPACKBlockedStreams: -1, ExtendedConnect: true}
+	if _, err := serverControl.Write(appendControlStream(nil, settings, false)); err != nil {
+		t.Fatal(err)
+	}
+
+	conn := (&Transport{SendGreaseFrames: true}).NewClientConn(client)
+	go conn.RoundTrip(chromeWebTransportConnectRequest(t).WithContext(ctx))
+	if _, err := server.AcceptStream(ctx); err != nil {
+		t.Fatalf("the extended CONNECT never reached the server: %v", err)
+	}
+	get, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://localhost/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go conn.RoundTrip(get)
+	getStream, err := server.AcceptStream(ctx)
+	if err != nil {
+		t.Fatalf("the GET never reached the server: %v", err)
+	}
+
+	control := acceptClientControlStream(t, ctx, server)
+	control.SetReadDeadline(time.Now().Add(5 * time.Second))
+	reader := quicvarint.NewReader(control)
+	for {
+		frameType, err := quicvarint.Read(reader)
+		if err != nil {
+			t.Fatalf("no PRIORITY_UPDATE on the control stream: %v", err)
+		}
+		length, err := quicvarint.Read(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload := make([]byte, length)
+		if _, err := io.ReadFull(reader, payload); err != nil {
+			t.Fatal(err)
+		}
+		if frameType != priorityUpdateFrameType {
+			continue
+		}
+		streamID, _, err := quicvarint.Parse(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if streamID != uint64(getStream.StreamID()) {
+			t.Fatalf("the first PRIORITY_UPDATE names stream %d, the GET is %d; chrome sends none for an extended CONNECT", streamID, getStream.StreamID())
+		}
+
+		return
+	}
+}
+
+func acceptClientControlStream(t *testing.T, ctx context.Context, server *quic.Conn) *quic.ReceiveStream {
+	t.Helper()
+	for {
+		stream, err := server.AcceptUniStream(ctx)
+		if err != nil {
+			t.Fatalf("the client opened no control stream: %v", err)
+		}
+		streamType, err := quicvarint.Read(quicvarint.NewReader(stream))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if streamType == streamTypeControlStream {
+			return stream
+		}
 	}
 }
