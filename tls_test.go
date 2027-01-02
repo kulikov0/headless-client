@@ -2,14 +2,20 @@ package headless
 
 import (
 	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -17,8 +23,237 @@ import (
 	"testing"
 	"time"
 
+	"github.com/andybalholm/brotli"
+	"github.com/klauspost/compress/zstd"
 	utls "github.com/refraction-networking/utls"
 )
+
+func encoded(t *testing.T, newWriter func(io.Writer) (io.WriteCloser, error), body []byte) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer, err := newWriter(&buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	return buffer.Bytes()
+}
+
+func decodedResponse(encoding string, body []byte) *http.Response {
+	response := &http.Response{
+		Header:        http.Header{"Content-Encoding": {encoding}, "Content-Length": {fmt.Sprint(len(body))}},
+		ContentLength: int64(len(body)),
+		Body:          io.NopCloser(bytes.NewReader(body)),
+	}
+	decompressResponse(response)
+
+	return response
+}
+
+func gzipWriter(w io.Writer) (io.WriteCloser, error) { return gzip.NewWriter(w), nil }
+
+func zlibWriter(w io.Writer) (io.WriteCloser, error) { return zlib.NewWriter(w), nil }
+
+func brotliWriter(w io.Writer) (io.WriteCloser, error) { return brotli.NewWriter(w), nil }
+
+func zstdWriter(w io.Writer) (io.WriteCloser, error) { return zstd.NewWriter(w) }
+
+func TestResponsesDecodeEveryEncodingChromeAccepts(t *testing.T) {
+	body := bytes.Repeat([]byte("chrome "), 1000)
+	tested := map[string]bool{}
+	for _, test := range []struct {
+		name, encoding string
+		newWriter      func(io.Writer) (io.WriteCloser, error)
+	}{
+		{"gzip", "gzip", gzipWriter},
+		{"zlib deflate", "deflate", zlibWriter},
+		{"raw deflate", "deflate", func(w io.Writer) (io.WriteCloser, error) { return flate.NewWriter(w, flate.DefaultCompression) }},
+		{"br", "br", brotliWriter},
+		{"zstd", "zstd", zstdWriter},
+	} {
+		tested[test.encoding] = true
+		response := decodedResponse(test.encoding, encoded(t, test.newWriter, body))
+		got, err := io.ReadAll(response.Body)
+		if err != nil || !bytes.Equal(got, body) {
+			t.Fatalf("%s: read %d bytes, %v; want the %d bytes sent", test.name, len(got), err, len(body))
+		}
+		if response.Header.Get("Content-Encoding") != "" || response.Header.Get("Content-Length") != "" || response.ContentLength != -1 {
+			t.Fatalf("%s: Content-Encoding %q, Content-Length %q and %d stay after decoding", test.name,
+				response.Header.Get("Content-Encoding"), response.Header.Get("Content-Length"), response.ContentLength)
+		}
+	}
+	for _, encoding := range chromeContentEncodings {
+		if !tested[encoding.name] {
+			t.Fatalf("Accept-Encoding offers %s and no case decodes it", encoding.name)
+		}
+	}
+}
+
+func TestResponsesDecodeLikeChromeAtTheEdges(t *testing.T) {
+	first := encoded(t, gzipWriter, []byte("first"))
+	firstBrotli := encoded(t, brotliWriter, []byte("first"))
+	for _, test := range []struct {
+		name, encoding string
+		body           []byte
+		want           string
+		fails          bool
+	}{
+		{"empty gzip", "gzip", nil, "", false},
+		{"empty deflate", "deflate", nil, "", false},
+		{"empty br", "br", nil, "", false},
+		{"empty zstd", "zstd", nil, "", false},
+		{"a second gzip member", "gzip", append(slices.Clone(first), encoded(t, gzipWriter, []byte("second"))...), "first", false},
+		{"bytes after a gzip member", "gzip", append(slices.Clone(first), "trailing"...), "first", false},
+		{"bytes after a br stream", "br", append(slices.Clone(firstBrotli), "trailing"...), "first", false},
+		// Chrome ends a truncated body quietly; here it fails on purpose.
+		{"a truncated br stream", "br", firstBrotli[:len(firstBrotli)-1], "first", true},
+		{"not gzip", "gzip", []byte("plain text"), "", true},
+		{"not br", "br", []byte{0xff, 0xff, 0xff, 0xff}, "", true},
+		// zlib accepts the header and fails on the first block, so Chrome
+		// replays the body as raw deflate, which holds one stored block.
+		{"raw deflate behind a zlib header", "deflate", []byte{0x78, 0x01, 0x00, 0xfe, 0xff, 0x41, 0x01, 0x00, 0x00, 0xff, 0xff}, "A", false},
+	} {
+		got, err := io.ReadAll(decodedResponse(test.encoding, test.body).Body)
+		if (err != nil) != test.fails || string(got) != test.want {
+			t.Fatalf("%s: read %q, %v; want %q, failing %t", test.name, got, err, test.want, test.fails)
+		}
+	}
+}
+
+func TestResponsesReadContentEncodingLikeChrome(t *testing.T) {
+	gzipped := encoded(t, gzipWriter, []byte("chrome"))
+	twice := encoded(t, brotliWriter, gzipped)
+	layered := []byte("chrome")
+	for range 10 {
+		layered = encoded(t, gzipWriter, layered)
+	}
+	ten := strings.Repeat("gzip, ", 9) + "gzip"
+	for _, test := range []struct {
+		name       string
+		values     []string
+		body, want []byte
+	}{
+		{"x-gzip", []string{"X-Gzip"}, gzipped, []byte("chrome")},
+		{"a list", []string{" GZIP,\tbr "}, twice, []byte("chrome")},
+		{"two lines", []string{"gzip", "br"}, twice, []byte("chrome")},
+		{"ten encodings", []string{ten}, layered, []byte("chrome")},
+		{"no Content-Encoding", nil, gzipped, gzipped},
+		{"identity", []string{"gzip", "identity"}, gzipped, gzipped},
+		{"an empty value", []string{"gzip,,br"}, twice, twice},
+	} {
+		sent := http.Header{"Content-Encoding": test.values, "Content-Length": {fmt.Sprint(len(test.body))}}
+		response := &http.Response{Header: sent.Clone(), ContentLength: int64(len(test.body)), Body: io.NopCloser(bytes.NewReader(test.body))}
+		if err := decompressResponse(response); err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		got, err := io.ReadAll(response.Body)
+		if err != nil || !bytes.Equal(got, test.want) {
+			t.Fatalf("%s: read %q, %v; want %q", test.name, got, err, test.want)
+		}
+		if bytes.Equal(test.want, test.body) {
+			if !reflect.DeepEqual(response.Header, sent) || response.ContentLength != int64(len(test.body)) {
+				t.Fatalf("%s: passed through with headers %v and length %d; want them as sent", test.name, response.Header, response.ContentLength)
+			}
+		} else if len(response.Header) != 0 || response.ContentLength != -1 {
+			t.Fatalf("%s: decoded with headers %v and length %d; want Content-Encoding and Content-Length removed", test.name, response.Header, response.ContentLength)
+		}
+	}
+}
+
+func TestElevenEncodingsFailEveryResponseChromeDecodes(t *testing.T) {
+	eleven := strings.Repeat("gzip, ", 10) + "gzip"
+	for _, test := range []struct {
+		status   int
+		method   string
+		location []string
+		fails    bool
+	}{
+		// Chrome follows these before it sets up decoding.
+		{http.StatusMovedPermanently, http.MethodGet, []string{"/"}, false},
+		{http.StatusFound, http.MethodGet, []string{"/"}, false},
+		{http.StatusSeeOther, http.MethodGet, []string{"/"}, false},
+		{http.StatusTemporaryRedirect, http.MethodGet, []string{"/"}, false},
+		{http.StatusPermanentRedirect, http.MethodGet, []string{"/"}, false},
+		{http.StatusMultipleChoices, http.MethodGet, []string{"/"}, true},
+		{http.StatusFound, http.MethodGet, nil, true},
+		{http.StatusFound, http.MethodGet, []string{""}, true},
+		{http.StatusOK, http.MethodGet, nil, true},
+		{http.StatusOK, http.MethodHead, nil, true},
+		{http.StatusNoContent, http.MethodGet, nil, true},
+		{http.StatusNotModified, http.MethodGet, nil, true},
+	} {
+		response := &http.Response{
+			StatusCode: test.status,
+			Request:    &http.Request{Method: test.method},
+			Header:     http.Header{"Content-Encoding": {eleven}, "Location": test.location},
+			Body:       io.NopCloser(strings.NewReader("sent")),
+		}
+		if err := decompressResponse(response); (err != nil) != test.fails {
+			t.Fatalf("a %d response to %s with Location %q: %v; want failing %t", test.status, test.method, test.location, err, test.fails)
+		}
+		if got, _ := io.ReadAll(response.Body); !test.fails && (string(got) != "sent" || response.Header.Get("Content-Encoding") != eleven) {
+			t.Fatalf("a followed %d read %q with Content-Encoding %q; want both as sent", test.status, got, response.Header.Get("Content-Encoding"))
+		}
+	}
+	redirect := &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Content-Encoding": {"gzip"}, "Location": {"/"}}, Body: io.NopCloser(bytes.NewReader(encoded(t, gzipWriter, []byte("chrome"))))}
+	decompressResponse(redirect)
+	if got, err := io.ReadAll(redirect.Body); err != nil || string(got) != "chrome" {
+		t.Fatalf("a redirect nothing follows read %q, %v; want it decoded", got, err)
+	}
+}
+
+func TestAZlibErrorAfterOutputIsNotReplayedAsRawDeflate(t *testing.T) {
+	body := encoded(t, zlibWriter, []byte("chrome"))
+	body[len(body)-1] ^= 1
+	got, err := io.ReadAll(decodedResponse("deflate", body).Body)
+	if !errors.Is(err, zlib.ErrChecksum) {
+		t.Fatalf("a zlib body with a bad checksum read %q, %v; want %v", got, err, zlib.ErrChecksum)
+	}
+}
+
+func TestABodyThatFailsToDecodeKeepsFailing(t *testing.T) {
+	body := decodedResponse("gzip", []byte("plain text")).Body
+	for range 2 {
+		if _, err := body.Read(make([]byte, 1)); err == nil || err == io.EOF {
+			t.Fatalf("a body that is not gzip read with %v; want a decoding error on every read", err)
+		}
+	}
+}
+
+func TestAPartlyReadZstdBodyRunsNoGoroutine(t *testing.T) {
+	goroutines := runtime.NumGoroutine()
+	// More blocks than an async decoder keeps in flight, so one would stay blocked.
+	body := decodedResponse("zstd", encoded(t, zstdWriter, bytes.Repeat([]byte("chrome "), 1<<20))).Body
+	if _, err := body.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.NumGoroutine() > goroutines {
+		t.Fatal("a zstd decoder runs goroutines, and closing the body does not stop them")
+	}
+}
+
+func TestZstdRefusesAWindowAboveChromesLimit(t *testing.T) {
+	// A body of one block would get a window sized to it instead.
+	body := make([]byte, 1<<20)
+	for window, allowed := range map[int]bool{1 << 23: true, 1 << 24: false} {
+		response := decodedResponse("zstd", encoded(t, func(w io.Writer) (io.WriteCloser, error) {
+			return zstd.NewWriter(w, zstd.WithWindowSize(window))
+		}, body))
+		_, err := io.ReadAll(response.Body)
+		if allowed && err != nil {
+			t.Fatalf("a %d byte window failed: %v; chrome allows up to 8 MB", window, err)
+		}
+		if !allowed && err == nil {
+			t.Fatalf("a %d byte window decoded; chrome refuses a window above 8 MB", window)
+		}
+	}
+}
 
 func specSignatureAlgorithms(t *testing.T, profile Profile, alpn helloALPN) []utls.SignatureScheme {
 	t.Helper()
@@ -310,6 +545,51 @@ func TestTransportDoesNotPoolAConnectionTheServerClosed(t *testing.T) {
 
 	if got := connections.Load(); got != 3 {
 		t.Fatalf("opened %d connections, a Connection: close response must not be pooled", got)
+	}
+}
+
+func TestTransportFailsAResponseWithMoreEncodingsThanChromeDecodes(t *testing.T) {
+	address, connections := countingTLSServer(t, false, func(w http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/eleven" {
+			w.Header().Set("Content-Encoding", strings.Repeat("gzip, ", 10)+"gzip")
+		}
+	})
+
+	client := pooledClient(address)
+	request, err := http.NewRequest(http.MethodGet, "https://example.com/eleven", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response, err := client.Transport.RoundTrip(request); response != nil || err == nil {
+		t.Fatalf("eleven content encodings returned a response %t and error %v; chrome fails the request", response != nil, err)
+	}
+	drainRequests(t, client, 1)
+	if got := connections.Load(); got != 1 {
+		t.Fatalf("opened %d connections, the failed response must release its connection", got)
+	}
+}
+
+func TestAResponseWithoutABodyKeepsItsHeaders(t *testing.T) {
+	for _, http2Enabled := range []bool{false, true} {
+		address, _ := countingTLSServer(t, http2Enabled, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Length", "100")
+		})
+		response, err := pooledClient(address).Head("https://example.com/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.Header.Get("Content-Encoding") != "gzip" || response.ContentLength != 100 {
+			t.Fatalf("a HEAD response over %s kept Content-Encoding %q and length %d; want gzip and 100",
+				response.Proto, response.Header.Get("Content-Encoding"), response.ContentLength)
+		}
+	}
+	for _, status := range []int{http.StatusNoContent, http.StatusNotModified} {
+		response := &http.Response{StatusCode: status, Header: http.Header{"Content-Encoding": {"gzip"}}, Body: http.NoBody}
+		if err := decompressResponse(response); err != nil || response.Header.Get("Content-Encoding") != "gzip" {
+			t.Fatalf("a %d response: %v, Content-Encoding %q; want it kept", status, err, response.Header.Get("Content-Encoding"))
+		}
 	}
 }
 

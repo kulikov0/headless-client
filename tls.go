@@ -1,10 +1,14 @@
 package headless
 
 import (
+	"bufio"
+	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -304,7 +308,10 @@ func (t *chromeRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 		return nil, err
 	}
 
-	decompressResponse(response)
+	if err := decompressResponse(response); err != nil {
+		response.Body.Close()
+		return nil, err
+	}
 	return response, nil
 }
 
@@ -441,36 +448,76 @@ func replayableRequest(request *http.Request) (*http.Request, bool) {
 	return replay, true
 }
 
+const (
+	// maxContentEncodings is kMaxNestedSourceStreamDepth in url_request_http_job.cc.
+	maxContentEncodings     = 10
+	maxZlibHeaderSniffBytes = 1000
+)
+
 type contentEncoding struct {
 	name      string
-	newReader func(io.Reader) (io.Reader, io.Closer, error)
+	newReader func(io.Reader) (io.Reader, error)
+}
+
+// wrappedBody builds the decoder on the first read, so a body its decoder
+// refuses fails to read and an empty one reads as empty. No decoder needs
+// closing, so Close, which may run during a Read, closes only the source.
+type wrappedBody struct {
+	newReader    func(io.Reader) (io.Reader, error)
+	decompressor io.Reader
+	source       io.ReadCloser
+	err          error
+}
+
+// brotliReader ignores bytes after the brotli stream, as Chrome does;
+// andybalholm/brotli reports them as excessive input.
+type brotliReader struct {
+	reader *brotli.Reader
+}
+
+// sniffedDeflate reads a zlib stream and, when zlib fails before it outputs a
+// byte or takes maxZlibHeaderSniffBytes, replays the input as raw deflate, as
+// Chrome's GzipSourceStream does. Chrome replays behind a zlib header, so 4
+// bytes after the last block must be its Adler-32; here they are ignored.
+type sniffedDeflate struct {
+	input  deflateInput
+	reader io.Reader
+}
+
+// deflateInput keeps the bytes zlib takes while the body may still be raw
+// deflate.
+type deflateInput struct {
+	source   *bufio.Reader
+	taken    []byte
+	sniffing bool
 }
 
 var chromeContentEncodings = []contentEncoding{
-	{"gzip", func(source io.Reader) (io.Reader, io.Closer, error) {
+	{"gzip", func(source io.Reader) (io.Reader, error) {
 		reader, err := gzip.NewReader(source)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
+		// Chrome ignores what follows the first member.
+		reader.Multistream(false)
 
-		return reader, reader, nil
+		return reader, nil
 	}},
-	{"deflate", func(source io.Reader) (io.Reader, io.Closer, error) {
-		reader := flate.NewReader(source)
-
-		return reader, reader, nil
+	{"deflate", func(source io.Reader) (io.Reader, error) {
+		return &sniffedDeflate{input: deflateInput{source: bufio.NewReader(source), sniffing: true}}, nil
 	}},
-	{"br", func(source io.Reader) (io.Reader, io.Closer, error) {
-		return brotli.NewReader(source), nil, nil
+	{"br", func(source io.Reader) (io.Reader, error) {
+		return &brotliReader{reader: brotli.NewReader(source)}, nil
 	}},
-	{"zstd", func(source io.Reader) (io.Reader, io.Closer, error) {
-		reader, err := zstd.NewReader(source)
+	{"zstd", func(source io.Reader) (io.Reader, error) {
+		// Chrome refuses a window above 8 MB (window_log_max in zstd_source_stream.cc).
+		// With concurrency 1 the decoder runs no goroutines, so it needs no Close.
+		reader, err := zstd.NewReader(source, zstd.WithDecoderMaxWindow(1<<23), zstd.WithDecoderConcurrency(1))
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		readCloser := reader.IOReadCloser()
 
-		return readCloser, readCloser, nil
+		return reader, nil
 	}},
 }
 
@@ -483,41 +530,139 @@ var chromeAcceptEncoding = func() string {
 	return strings.Join(names, ", ")
 }()
 
-func decompressResponse(response *http.Response) {
+func decompressResponse(response *http.Response) error {
 	if response == nil || response.Body == nil {
-		return
+		return nil
 	}
-	name := strings.ToLower(response.Header.Get("Content-Encoding"))
-	index := slices.IndexFunc(chromeContentEncodings, func(encoding contentEncoding) bool {
-		return encoding.name == name
-	})
-	if index < 0 {
-		return
+	var newReaders []func(io.Reader) (io.Reader, error)
+	for _, value := range response.Header.Values("Content-Encoding") {
+		for name := range strings.SplitSeq(value, ",") {
+			name = strings.ToLower(strings.Trim(name, " \t"))
+			if name == "x-gzip" {
+				name = "gzip"
+			}
+			index := slices.IndexFunc(chromeContentEncodings, func(encoding contentEncoding) bool {
+				return encoding.name == name
+			})
+			// Chrome passes the body through when one encoding is unknown or empty.
+			if index < 0 {
+				return nil
+			}
+			newReaders = append(newReaders, chromeContentEncodings[index].newReader)
+		}
 	}
-	decompressor, extra, err := chromeContentEncodings[index].newReader(response.Body)
-	if err != nil {
-		return
+	if len(newReaders) == 0 {
+		return nil
 	}
-
-	response.Body = &wrappedBody{decompressor: decompressor, source: response.Body, extra: extra}
+	if len(newReaders) > maxContentEncodings {
+		switch response.StatusCode {
+		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+			// Chrome follows a redirect before it sets up decoding.
+			if response.Header.Get("Location") != "" {
+				return nil
+			}
+		}
+		return errors.New("headless: more content encodings than chrome decodes")
+	}
+	// No body to decode, so the headers stay as sent.
+	if response.StatusCode == http.StatusNoContent || response.StatusCode == http.StatusNotModified ||
+		response.Request != nil && response.Request.Method == http.MethodHead {
+		return nil
+	}
+	for _, newReader := range slices.Backward(newReaders) {
+		response.Body = &wrappedBody{newReader: newReader, source: response.Body}
+	}
 	response.Header.Del("Content-Encoding")
 	response.Header.Del("Content-Length")
 	response.ContentLength = -1
-}
 
-type wrappedBody struct {
-	decompressor io.Reader
-	source       io.ReadCloser
-	extra        io.Closer
+	return nil
 }
 
 func (w *wrappedBody) Read(p []byte) (int, error) {
+	if w.decompressor == nil {
+		if w.err == nil {
+			source := bufio.NewReader(w.source)
+			// brotli reports an empty body as truncated; Chrome decodes it to nothing.
+			if _, w.err = source.Peek(1); w.err == nil {
+				w.decompressor, w.err = w.newReader(source)
+			}
+		}
+		if w.err != nil {
+			return 0, w.err
+		}
+	}
+
 	return w.decompressor.Read(p)
 }
 
 func (w *wrappedBody) Close() error {
-	if w.extra != nil {
-		w.extra.Close()
-	}
 	return w.source.Close()
+}
+
+func (b *brotliReader) Read(p []byte) (int, error) {
+	n, err := b.reader.Read(p)
+	if err != nil && err.Error() == "brotli: excessive input" {
+		err = io.EOF
+	}
+
+	return n, err
+}
+
+func (d *sniffedDeflate) Read(p []byte) (int, error) {
+	if d.reader == nil {
+		reader, err := zlib.NewReader(&d.input)
+		if err != nil {
+			return d.replay(p)
+		}
+		d.reader = reader
+	}
+	n, err := d.reader.Read(p)
+	if d.input.sniffing {
+		if n > 0 || err == io.EOF {
+			d.input.stop()
+		} else if err != nil {
+			return d.replay(p)
+		}
+	}
+
+	return n, err
+}
+
+func (d *sniffedDeflate) replay(p []byte) (int, error) {
+	d.reader = flate.NewReader(io.MultiReader(bytes.NewReader(d.input.taken), d.input.source))
+	d.input.stop()
+
+	return d.reader.Read(p)
+}
+
+func (i *deflateInput) Read(p []byte) (int, error) {
+	n, err := i.source.Read(p)
+	i.keep(p[:n])
+
+	return n, err
+}
+
+func (i *deflateInput) ReadByte() (byte, error) {
+	b, err := i.source.ReadByte()
+	if err == nil {
+		i.keep([]byte{b})
+	}
+
+	return b, err
+}
+
+func (i *deflateInput) keep(b []byte) {
+	if !i.sniffing {
+		return
+	}
+	i.taken = append(i.taken, b...)
+	if len(i.taken) >= maxZlibHeaderSniffBytes {
+		i.stop()
+	}
+}
+
+func (i *deflateInput) stop() {
+	i.sniffing = false
+	i.taken = nil
 }
